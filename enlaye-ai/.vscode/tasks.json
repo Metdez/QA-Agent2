@@ -1,0 +1,15 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "type": "shell",
+      "label": "api dev",
+      "options": {
+        "cwd": "enlaye-api"
+      },
+      "command": "uv run fastapi dev app.py",
+      "problemMatcher": [],
+      "isBackground": true
+    }
+  ]
+}

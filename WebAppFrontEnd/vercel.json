@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron/refresh-stale-file-statuses",
+      "schedule": "0 3 */2 * *"
+    }
+  ]
+}

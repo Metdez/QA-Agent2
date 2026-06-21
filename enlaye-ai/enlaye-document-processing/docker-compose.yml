@@ -1,0 +1,11 @@
+services:
+  converter:
+    image: enlaye/document-processing
+    build:
+      context: ../
+      dockerfile: ./enlaye-document-processing/Dockerfile
+    volumes:
+      - ~/.aws:/root/.aws:ro
+    tmpfs:
+      - /tmp
+    network_mode: bridge

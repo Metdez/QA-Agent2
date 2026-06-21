@@ -1,0 +1,36 @@
+import { BuildAutomation } from "@/components/Automations/BuildAutomation";
+import { getOrganizationById, getProjectById } from "@/db/queries";
+import { buildProjectUrl } from "@/lib/navigation";
+import type { Metadata } from "next";
+import { getTranslations } from "next-intl/server";
+import { notFound } from "next/navigation";
+
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations("sidebar");
+  return { title: `${t("automationsBuild")} | Enlaye` };
+}
+
+export default async function AutomationsBuildPage(props: {
+  params: Promise<{ org: string; project: string }>;
+}) {
+  const { org: orgId, project: projectId } = await props.params;
+
+  const [org, project] = await Promise.all([
+    getOrganizationById(orgId),
+    getProjectById(orgId, projectId),
+  ]);
+
+  if (!org || !project) return notFound();
+
+  return (
+    <BuildAutomation
+      org={org}
+      automationId={undefined}
+      backHref={buildProjectUrl({
+        orgId: org.id,
+        projectId: project.id,
+        path: "/automations",
+      })}
+    />
+  );
+}
