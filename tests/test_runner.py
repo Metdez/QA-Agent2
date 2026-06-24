@@ -31,6 +31,10 @@ async def test_stream_events_emits_step_and_tool():
 @pytest.mark.browser
 async def test_run_qa_streams_and_closes(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENROUTER", "k")
+    # This test exercises streaming + on-disk persistence against an offline file:// fixture.
+    # The SSRF host guard (covered by its own tests) is orthogonal here and would block file://,
+    # so neutralize it for this test only — keeping the fixture hermetic (no network).
+    monkeypatch.setattr("qa_agent.runner.assert_public_url", lambda url: None)
     settings = Settings(headless=True, artifacts_dir=tmp_path)
 
     class _StubAgent:

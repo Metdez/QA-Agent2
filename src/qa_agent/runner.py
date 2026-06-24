@@ -284,7 +284,8 @@ async def run_qa(
         if rj.exists():
             try:
                 report_dict = json.loads(rj.read_text(encoding="utf-8"))
-            except Exception:
+            except Exception as exc:
+                log.warning("run %s: could not parse report.json for persistence: %s", thread_id[:8], exc)
                 report_dict = None
         try:
             await run_store.finish_run(
