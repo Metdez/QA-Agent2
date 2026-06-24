@@ -87,13 +87,18 @@ POST /run  →  dispatcher.enqueue(run_qa())  →  GET /events/{run_id} (read-th
 | `dispatcher.py` | `LocalDispatcher` — fire-and-forget run launch under a concurrency semaphore (`join()` for tests/shutdown); seam for a Postgres/Redis job queue |
 | `net_guard.py` | `assert_public_url()` — best-effort SSRF block (rejects RFC1918/loopback/link-local/metadata, fails closed on DNS error). NOT a complete defense (see Deferred work) |
 | `agent.py` | `build_agent()` — assembles DeepAgents graph |
+| `model.py` | `build_model()` — the OpenRouter `ChatOpenAI` instance (model id, temperature, headers); called by `agent.py` |
+| `context_store.py` | Local-filesystem master-context loader (`load_master_context`) + `MAX_CONTEXT_BYTES` cap; distinct from `store/`'s `ContextStore` protocol — this is the FS path `app.py` imports |
 | `browser/session.py` | `BrowserSession` — Playwright lifecycle, screenshot, `build_snapshot()` |
 | `browser/tools.py` | 11 LangChain tools: `snapshot`, `click`, `type_text`, `read_text`, `press_key`, `dismiss_overlay`, `navigate`, `login`, `screenshot`, `get_console_errors`, `get_failed_requests` |
-| `browser/auth_flow.py` | `complete_login()` — deterministic credential submit + email-2FA state machine |
+| `browser/auth_flow.py` | `complete_login()` — deterministic credential submit + email-2FA state machine (orchestrates `browser/login.py`) |
+| `browser/login.py` | Low-level login DOM primitives: `perform_login`, `on_login_page`, `find_otp_field`, `enter_2fa_code` |
 | `browser/browser_email.py` | Opens a throwaway webmail tab to fetch 2FA codes |
+| `inbox.py` | `EmailAccount` (mailbox config) + `extract_code()` — IMAP-based 2FA code retrieval/parsing |
 | `browser/middleware.py` | `ImageTrimMiddleware` — keeps only the last N screenshots in model context |
 | `report/schema.py` | `QAReport` Pydantic model (the agent's structured output) |
 | `report/html.py` | Renders `QAReport` to a standalone embeddable HTML report |
+| `report/render.py` | `render_markdown()` — plain-text/Markdown rendering of a `QAReport` |
 | `config.py` | `Settings` (pydantic-settings) — reads `QA_*` env vars from `.env` |
 | `guardrails.py` | Classifies click actions as safe/destructive/outbound; blocks per `Settings.allow_*` flags |
 | `obs.py` | Logging setup (stderr + rotating file + per-run file) and LangSmith tracing |

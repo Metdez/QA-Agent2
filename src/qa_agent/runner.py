@@ -8,6 +8,7 @@ from qa_agent.agent import build_agent
 from qa_agent.auth import DEFAULT_ORG_ID
 from qa_agent.browser.auth_flow import complete_login
 from qa_agent.browser.session import BrowserSession
+from qa_agent.browser.tools import split_console, split_failed_requests
 from qa_agent.config import Settings
 from qa_agent.inbox import EmailAccount
 from qa_agent.store.base import ContextStore, RunStore
@@ -278,6 +279,17 @@ async def run_qa(
         yield _emit({"type": "error", "message": str(exc)})
     finally:
         await session.stop()
+        # Noise audit: the agent's verdict hides KNOWN-BENIGN framework chatter (RSC prefetch
+        # 404s, Clerk dev-key/CSS, CSP notices). Record the suppressed raw items at DEBUG and the
+        # counts as one structured event, so the verdict stays clean but the evidence survives —
+        # and a future allowlist that over-suppresses shows up as a spike in these counts.
+        _, benign_req = split_failed_requests(getattr(session, "failed_requests", []))
+        _, benign_con = split_console(getattr(session, "console_errors", []))
+        if benign_req or benign_con:
+            log.debug("run %s: suppressed benign noise — requests=%s console=%s",
+                      thread_id[:8], benign_req, benign_con)
+            yield _emit({"type": "qa_noise_suppressed",
+                         "benign_requests": len(benign_req), "benign_console": len(benign_con)})
         _save_report(run_dir, last_message, None)
         _save_html_report(run_dir)
         # Persist the final run record + publish artifacts to the store (a near no-op locally;

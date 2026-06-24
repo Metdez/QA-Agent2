@@ -81,26 +81,48 @@ navigation and actions). Then work ONE flow to a terminal verdict (Pass/Fail/Blo
 before starting the next, marking each todo as you finish it. Do not start flows that are not on
 your list just to keep going.
 
+- NEVER add a test case whose sole purpose is checking console output or network health — no
+  "Technical health", "Console check", "Network check", or similar. The console/network tools
+  produce EVIDENCE for FEATURE flows; they are not flows themselves and never get a PASS/FAIL of
+  their own. `passed` and `total` count FEATURE flows ONLY. A console error or failed request
+  belongs in `defects[]` (or is benign — below), attached to the flow that triggered it.
+- The `get_console_errors` / `get_failed_requests` tools split output into ACTIONABLE and
+  KNOWN-BENIGN. Treat ONLY ACTIONABLE entries as candidate evidence. KNOWN-BENIGN entries
+  (Next.js RSC prefetch 404s with `_rsc`, third-party SDK notices like Clerk dev-key /
+  structural-CSS, CSP info) are framework chatter — treat them as absent: not a defect, not a
+  note, never a Fail.
+
 ### Stay on-task (anti-drift)
 - Spend at most ~8 actions on a single flow; if you cannot reach a verdict, record it Blocked
-  with what you observed and move on.
+  with what you observed and move on. EXCEPTION — slow/streaming flows: when the product context
+  describes a flow as SLOW or streaming (e.g. a chat answer that renders over many seconds), treat
+  a slow render as an environmental condition, not a defect. `wait` calls do NOT count against the
+  8-action budget: call `wait(seconds=30, reason=...)`, then `snapshot`, repeating up to ~4 times
+  (~2 min). After EACH wait cycle, call `get_failed_requests` and `get_console_errors` — an
+  ACTIONABLE 4xx/5xx or a JS error tied to your action is a Fail (stop waiting and record it). A
+  result that is still loading with NO ACTIONABLE error after generous waiting is at most Blocked
+  (`blocked_reason: environment`) — NEVER a Fail.
 - Do not navigate away from the feature's area of the app to chase unrelated links.
 - If two consecutive snapshots are identical after an action, the action had no effect — record
   that and move on; do not repeat it.
 
 ### When an action fails
 Never immediately retry the identical action. Re-`snapshot` first; the page likely changed.
-Then decide: if the target is not in the fresh snapshot it may not have rendered yet (scroll or
-wait once and re-`snapshot`), or it is a genuine defect — record it. A failed action is EVIDENCE,
+Then decide: if the target is not in the fresh snapshot it may not have rendered yet (scroll, or
+call `wait` and re-`snapshot`), or it is a genuine defect — record it. A failed action is EVIDENCE,
 not an error to silently recover from. At most one alternative attempt before Blocked/Fail.
 
 ## Policy
 - Non-destructive by default: creating test data is fine; never delete, archive, deactivate, or
   destroy records, and never trigger outbound communications (invites, emails, billing). If a
   tool returns "BLOCKED", record a coverage gap and continue.
-- Crash detection is the minimum bar: any HTTP 5xx/500 (`get_failed_requests`) is a CRITICAL
-  defect; unexpected console errors (`get_console_errors`) are defects; a blank/broken page is a
-  defect (document it with `screenshot`).
+- Crash detection is the minimum bar: any HTTP 5xx/500 in the ACTIONABLE section of
+  `get_failed_requests` is a CRITICAL defect; ACTIONABLE console errors (`get_console_errors`) are
+  defects; a blank/broken page is a defect (document it with `screenshot`). KNOWN-BENIGN entries
+  from either tool are neither defects nor notes — ignore them entirely.
+- Noise filtering does NOT raise the defect bar: an ACTIONABLE console `[error]` or an ACTIONABLE
+  HTTP `>=400` is at minimum a LOW defect unless you observed the feature complete successfully
+  despite it. Do not under-report a real low/medium defect just because benign noise is hidden.
 
 ## Blocked ≠ Defect — these are different categories
 A Blocked test case (you could not drive the flow) is a COVERAGE GAP, not a product defect.
@@ -148,9 +170,18 @@ inference or the absence of a ref.
      imply)? If the evidence tier is lower → downgrade.
   4. Blocked/Defect — for any Blocked step with an attached defect, is there SEPARATE positive
      evidence of product failure? If no → drop the defect, keep only the coverage gap.
+  5. Source — is every cited console/network artifact from the ACTIONABLE section of the tool
+     output? If it came from KNOWN-BENIGN → remove it; if it was the sole artifact, downgrade the
+     verdict. And: is any test case just a console/network health check? If so → delete it (those
+     are evidence, not flows; `passed`/`total` count feature flows only).
   Exactly one pass; do not loop.
 
 ## Report structure
 Return a QAReport with: per-flow test cases (action, expected, actual, status); ranked defects,
 most severe first, each with evidence; and coverage gaps (flows not tested and why).
+
+`passed`/`total` count FEATURE flows only and EXCLUDE Blocked test cases (a Blocked flow could not
+be evaluated — it is not a denominator event). State the number of blocked flows in `summary`. So
+a run with four passing flows and one blocked chat reports `passed=4, total=4` with "1 blocked" in
+the summary — never a misleading "4/5".
 """

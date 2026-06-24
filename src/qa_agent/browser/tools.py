@@ -1,3 +1,5 @@
+import asyncio
+
 from langchain_core.tools import StructuredTool
 
 from qa_agent.browser.auth_flow import complete_login
@@ -5,6 +7,48 @@ from qa_agent.browser.session import BrowserSession
 from qa_agent.config import Settings
 from qa_agent.guardrails import classify_action, is_allowed
 from qa_agent.secrets import redact
+
+# How long the agent may pause for a slow/streaming async result.
+_WAIT_CAP_S = 30      # per wait() call
+_WAIT_BUDGET_S = 180  # hard per-run ceiling across all wait() calls (wedge backstop)
+
+# Known-benign noise: framework / 3rd-party chatter that is NOT a product defect.
+# Substring match, lower-cased. Keep these lists tiny and exact — a bare vendor name
+# (e.g. "clerk") would swallow real auth errors, so we match the specific notices only.
+_BENIGN_REQ = ("_rsc=",)  # Next.js RSC prefetch 404s carry ?_rsc= in the URL
+_BENIGN_CONSOLE = (
+    "development keys",          # "You are using Clerk's development keys"
+    "structural css",            # Clerk structural-CSS warning ("...detected" / "missing...")
+    "content security policy",   # CSP info notices
+    "script-src",                # CSP "script-src not explicitly set"
+    "default-src",               # CSP default-src fallback notice
+)
+
+
+def _is_benign_req(r: dict) -> bool:
+    """A failed request is benign only if it is NOT a 5xx and its URL matches the allowlist.
+    A 5xx is always actionable, even on an RSC-prefetch URL (server error on a prefetch)."""
+    if r["status"] >= 500:
+        return False
+    return any(n in r["url"].lower() for n in _BENIGN_REQ)
+
+
+def _is_benign_console(line: str) -> bool:
+    return any(n in line.lower() for n in _BENIGN_CONSOLE)
+
+
+def split_failed_requests(items: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Partition failed requests into (actionable, benign) — never drops, only labels."""
+    benign = [r for r in items if _is_benign_req(r)]
+    real = [r for r in items if not _is_benign_req(r)]
+    return real, benign
+
+
+def split_console(items: list[str]) -> tuple[list[str], list[str]]:
+    """Partition console errors/warnings into (actionable, benign)."""
+    benign = [c for c in items if _is_benign_console(c)]
+    real = [c for c in items if not _is_benign_console(c)]
+    return real, benign
 
 
 def _image_block(b64: str) -> dict:
@@ -137,15 +181,52 @@ def make_browser_tools(session: BrowserSession, settings: Settings) -> list:
                 pass
         return "attempted to dismiss overlay (Escape, then click-outside) — re-snapshot to confirm"
 
+    async def wait(seconds: int, reason: str) -> str:
+        """Pause to let a SLOW or STREAMING async result settle (e.g. a chat answer that
+        streams over many seconds), then report whether the page is still changing.
+
+        Use this instead of treating a still-loading result as a failure. After it returns,
+        re-`snapshot` for detail; if it says 'still changing', call `wait` again. `reason` is
+        the human-visible justification for the pause. A single call waits up to 30s; the
+        whole run shares a 180s wait budget."""
+        spent = getattr(session, "_wait_spent", 0)
+        if spent >= _WAIT_BUDGET_S:
+            return ("wait budget exhausted (180s total) — snapshot and assess now; "
+                    "a still-loading result with no error is at most Blocked, never Fail.")
+        before = len(session.element_refs)
+        s = max(0, min(int(seconds), _WAIT_CAP_S))
+        await asyncio.sleep(s)
+        session._wait_spent = spent + s
+        rows = await session.build_snapshot()
+        after = len(rows)
+        settled = "stable" if after == before else f"still changing ({before}→{after} elements)"
+        errs, fails = len(session.console_errors), len(session.failed_requests)
+        return (f"waited {s}s ({reason}) · {settled} · URL: {session.page.url} · "
+                f"console: {errs} · failed req: {fails}. Call `snapshot` for the full view, "
+                "and `get_failed_requests`/`get_console_errors` to check for a real error.")
+
     async def get_console_errors() -> str:
-        """Return captured console errors/warnings, newline-separated."""
-        return "\n".join(session.console_errors) or "(none)"
+        """Return captured console errors/warnings, split into ACTIONABLE and KNOWN-BENIGN
+        (Clerk dev-key / structural-CSS / CSP notices). Only ACTIONABLE entries may be a defect."""
+        real, benign = split_console(session.console_errors)
+        if not real and not benign:
+            return "(none)"
+        out = "ACTIONABLE:\n" + ("\n".join(real) or "(none)")
+        if benign:
+            out += f"\nKNOWN-BENIGN (NOT defects, ignore): {len(benign)} suppressed (Clerk/CSP/etc.)"
+        return out
 
     async def get_failed_requests() -> str:
-        """Return network requests that returned HTTP >= 400 (5xx are defects)."""
-        if not session.failed_requests:
+        """Return network requests with HTTP >= 400, split into ACTIONABLE (real 5xx / feature
+        4xx) and KNOWN-BENIGN (Next.js RSC prefetch 404s, url contains `_rsc`). Only ACTIONABLE
+        entries may be a defect; any 5xx is always ACTIONABLE."""
+        real, benign = split_failed_requests(session.failed_requests)
+        if not real and not benign:
             return "(none)"
-        return "\n".join(f"{r['status']} {r['url']}" for r in session.failed_requests)
+        out = "ACTIONABLE:\n" + ("\n".join(f"{r['status']} {r['url']}" for r in real) or "(none)")
+        if benign:
+            out += f"\nKNOWN-BENIGN (NOT defects, ignore): {len(benign)} RSC-prefetch/4xx suppressed"
+        return out
 
     return [
         StructuredTool.from_function(coroutine=navigate, name="navigate"),
@@ -156,6 +237,7 @@ def make_browser_tools(session: BrowserSession, settings: Settings) -> list:
         StructuredTool.from_function(coroutine=read_text, name="read_text"),
         StructuredTool.from_function(coroutine=press_key, name="press_key"),
         StructuredTool.from_function(coroutine=dismiss_overlay, name="dismiss_overlay"),
+        StructuredTool.from_function(coroutine=wait, name="wait"),
         StructuredTool.from_function(coroutine=screenshot, name="screenshot"),
         StructuredTool.from_function(coroutine=get_console_errors, name="get_console_errors"),
         StructuredTool.from_function(coroutine=get_failed_requests, name="get_failed_requests"),
