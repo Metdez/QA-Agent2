@@ -77,3 +77,14 @@ async def test_context_store_isolated_per_org(tmp_path):
     cs = LocalContextStore(tmp_path / "ctx")
     await cs.save_context(ORG, "org-one")
     assert await cs.load_context("other") == ""
+
+
+from qa_agent.config import Settings
+from qa_agent.store.factory import build_stores
+
+
+def test_factory_uses_local_when_no_supabase(tmp_path):
+    settings = Settings(artifacts_dir=tmp_path, supabase_url="")
+    run_store, ctx_store = build_stores(settings)
+    assert isinstance(run_store, LocalRunStore)
+    assert isinstance(ctx_store, LocalContextStore)
