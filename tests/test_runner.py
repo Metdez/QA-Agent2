@@ -166,3 +166,36 @@ def test_save_html_report_noop_on_malformed_json(tmp_path):
     (tmp_path / "report.json").write_text("{invalid}", encoding="utf-8")
     _save_html_report(tmp_path)  # must not raise
     assert not (tmp_path / "report.html").exists()
+
+
+def test_build_input_renders_product_context_when_present():
+    text = build_input(
+        feature_url="https://us.enlaye.app/ORG/automations",
+        brief="Create an automation",
+        login_status="login complete; now at https://us.enlaye.app/ORG/projects",
+        current_url="https://us.enlaye.app/ORG/projects",
+        master_context="Enlaye is a construction risk platform. Users are controllers.",
+    )["messages"]
+    assert "PRODUCT CONTEXT" in text
+    assert "not test instructions" in text.lower()
+    assert "construction risk platform" in text
+
+
+def test_build_input_omits_product_context_when_empty():
+    text = build_input(
+        feature_url="https://us.enlaye.app/ORG/automations",
+        brief="Create an automation",
+        login_status="login complete; now at https://us.enlaye.app/ORG/projects",
+        current_url="https://us.enlaye.app/ORG/projects",
+        master_context="",
+    )["messages"]
+    assert "PRODUCT CONTEXT" not in text
+
+
+def test_build_input_omits_product_context_when_whitespace_only():
+    text = build_input(
+        feature_url="https://x/y", brief=None,
+        login_status="login complete; now at https://x/y", current_url="https://x/y",
+        master_context="   \n  ",
+    )["messages"]
+    assert "PRODUCT CONTEXT" not in text

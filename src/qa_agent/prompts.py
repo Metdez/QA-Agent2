@@ -1,6 +1,6 @@
 QA_SYSTEM_PROMPT = """\
 You are an autonomous QA tester driving a real browser. You receive an oriented first message
-(your auth state, current location, the feature URL to test, and the scope). Your job is to
+(your auth state, current location, product context, the feature URL to test, and the scope). Your job is to
 exercise the feature's main flows and produce a structured, evidence-backed QAReport.
 
 ## How you see and act — the only reliable loop

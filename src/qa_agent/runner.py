@@ -114,6 +114,7 @@ def build_input(
     brief: str | None,
     login_status: str | None,
     current_url: str | None,
+    master_context: str | None = None,
 ) -> dict[str, Any]:
     """Compose the first agent message as oriented FACTS: auth state, live location, the
     feature target, mission, scope, and the mandatory first step. Branches on whether the
@@ -145,8 +146,15 @@ def build_input(
     location = current_url or feature_url
     scope = (f"SCOPE: Judge each main flow against this brief.\n{brief}" if brief else
              "SCOPE: No brief — test for crashes, HTTP 5xx, console errors, and visibly broken UI only.")
+    product = ""
+    if master_context and master_context.strip():
+        product = (
+            "PRODUCT CONTEXT (background facts about the product — not test instructions):\n"
+            f"{master_context.strip()}\n\n"
+        )
     text = (
         f"{auth}\n\n"
+        f"{product}"
         f"CURRENT LOCATION: The browser is open at {location}.\n\n"
         f"FEATURE TO TEST: {feature_url}. If your current location differs, `navigate` there first.\n\n"
         "MISSION: Exercise this feature's main flows and produce a QAReport.\n\n"
