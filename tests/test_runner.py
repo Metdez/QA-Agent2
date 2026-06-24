@@ -122,7 +122,7 @@ async def test_run_qa_emits_error_before_finished(tmp_path, monkeypatch):
             yield  # pragma: no cover  (makes this an async generator)
 
     types_seen = [ev["type"] async for ev in run_qa(
-        url=FIXTURE, brief=None, creds=None, settings=settings,
+        url="https://example.com/", brief=None, creds=None, settings=settings,
         agent_factory=lambda session, s: _BoomAgent(),
     )]
     assert "error" in types_seen

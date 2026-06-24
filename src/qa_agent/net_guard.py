@@ -1,5 +1,10 @@
 """Block the agent's browser from reaching internal/metadata hosts (SSRF defense).
-Independent of auth: an open /run must not be a proxy into cloud infra."""
+Independent of auth: an open /run must not be a proxy into cloud infra.
+
+NOTE: best-effort first-line guard. It resolves the entry host once; it does NOT stop
+DNS-rebinding (browser re-resolves at connect time) or HTTP-redirect-based SSRF.
+Complete defense requires network-layer egress filtering (block RFC1918/link-local)
+— tracked as deferred work."""
 import ipaddress
 import socket
 from urllib.parse import urlparse
@@ -19,7 +24,7 @@ def assert_public_url(url: str) -> None:
     try:
         infos = socket.getaddrinfo(host, None)
     except socket.gaierror:
-        return  # unresolvable here; Playwright will fail naturally, not our concern
+        raise BlockedHostError(f"unresolvable host: {host}")
     for info in infos:
         ip = ipaddress.ip_address(info[4][0])
         if (ip.is_private or ip.is_loopback or ip.is_link_local

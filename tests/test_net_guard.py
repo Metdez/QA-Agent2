@@ -18,7 +18,13 @@ def test_blocks_internal_and_metadata(url):
 
 @pytest.mark.parametrize("url", [
     "https://www.enlaye.dev/x",
-    "https://app.example.com/dashboard",
+    "https://example.com/dashboard",
 ])
 def test_allows_public(url):
     assert_public_url(url)  # no raise
+
+
+def test_unresolvable_host_is_blocked():
+    # .invalid is reserved (RFC 2606) and never resolves -> must fail closed
+    with pytest.raises(BlockedHostError):
+        assert_public_url("https://nope-xyz123.invalid/")
