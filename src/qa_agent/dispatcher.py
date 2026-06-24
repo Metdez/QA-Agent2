@@ -17,4 +17,8 @@ class LocalDispatcher:
         task = asyncio.create_task(_guarded())
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
-        await task
+
+    async def join(self) -> None:
+        """Wait for all outstanding tasks (tests + graceful shutdown)."""
+        if self._tasks:
+            await asyncio.gather(*self._tasks, return_exceptions=True)
