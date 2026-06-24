@@ -1,0 +1,44 @@
+<!doctype html>
+<html>
+<head><title>Sign in</title></head>
+<body>
+  <div id="step-login">
+    <h1>Sign in to Enlaye</h1>
+    <p>Welcome back! Please sign in to continue</p>
+    <input type="email" id="email" name="identifier" autocomplete="username" placeholder="Email address">
+    <input type="password" id="password" name="password" autocomplete="current-password" placeholder="Password">
+    <button type="button" id="login-btn">Continue</button>
+  </div>
+
+  <div id="step-2fa" style="display:none">
+    <h1>Check your email</h1>
+    <p>Enter the verification code we sent to continue to Enlaye</p>
+    <input id="code" name="code" autocomplete="one-time-code" inputmode="numeric" placeholder="Enter code">
+    <button type="button" id="verify-btn">Verify</button>
+    <p id="code-err" style="display:none">Incorrect code</p>
+  </div>
+
+  <script>
+    // Models the Clerk email-2FA wall: valid creds advance to a "Check your email" step with a
+    // one-time-code input. The expected code matches what the webmail fixture serves (246810),
+    // so the full deterministic flow — creds -> read code from email -> enter code -> in — works.
+    var EXPECTED_CODE = '246810';
+    document.getElementById('login-btn').addEventListener('click', function () {
+      var em = document.getElementById('email').value;
+      var pw = document.getElementById('password').value;
+      if (em && pw) {
+        document.getElementById('step-login').style.display = 'none';
+        document.getElementById('step-2fa').style.display = 'block';
+      }
+    });
+    document.getElementById('verify-btn').addEventListener('click', function () {
+      var c = document.getElementById('code').value.trim();
+      if (c === EXPECTED_CODE) {
+        window.location.href = 'dashboard.html';
+      } else {
+        document.getElementById('code-err').style.display = 'block';
+      }
+    });
+  </script>
+</body>
+</html>

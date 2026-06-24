@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>QA Tester Agent</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body { font: 14px system-ui, sans-serif; margin: 2rem auto; max-width: 960px; color: #111; }
+    h1 { font-size: 1.4rem; margin-bottom: 1.5rem; }
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1.5rem; }
+    .form-grid .full { grid-column: 1 / -1; }
+    label { display: block; font-weight: 600; font-size: .8rem; text-transform: uppercase;
+            letter-spacing: .04em; color: #555; margin-bottom: .25rem; margin-top: .75rem; }
+    label .hint { font-weight: 400; text-transform: none; letter-spacing: 0; color: #888; font-size: .78rem; }
+    input, textarea { width: 100%; padding: .45rem .6rem; border: 1px solid #ccc; border-radius: 5px;
+                      font: inherit; margin-bottom: .15rem; }
+    input:focus, textarea:focus { outline: none; border-color: #2563eb; box-shadow: 0 0 0 2px #2563eb33; }
+    .section-divider { grid-column: 1 / -1; border: none; border-top: 1px solid #e5e7eb;
+                        margin: 1rem 0 .25rem; }
+    .section-label { grid-column: 1 / -1; font-size: .72rem; font-weight: 700; text-transform: uppercase;
+                     letter-spacing: .08em; color: #9ca3af; margin-bottom: -.25rem; }
+    .two-fa-note { grid-column: 1 / -1; font-size: .8rem; color: #6b7280; background: #f9fafb;
+                   border: 1px solid #e5e7eb; border-radius: 5px; padding: .5rem .75rem; margin-top: .5rem; }
+    .two-fa-note b { color: #374151; }
+    button#go { margin-top: 1rem; padding: .55rem 1.4rem; background: #2563eb; color: #fff;
+                border: none; border-radius: 6px; font: 600 .9rem system-ui; cursor: pointer; }
+    button#go:hover { background: #1d4ed8; }
+    button#go:disabled { background: #93c5fd; cursor: not-allowed; }
+
+    /* Live log */
+    #log { margin-top: 1.5rem; }
+    .ev { padding: .5rem .75rem; border-left: 3px solid #d1d5db; margin: .3rem 0;
+          background: #f9fafb; font-size: .82rem; border-radius: 0 4px 4px 0; }
+    .ev b { font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; color: #6b7280; margin-right: .4rem; }
+    .ev.tool { border-color: #2563eb; background: #eff6ff; }
+    .ev.tool b { color: #1d4ed8; }
+    .ev.message { border-color: #9ca3af; }
+    .ev.error { border-color: #dc2626; background: #fef2f2; }
+    .ev.error b { color: #dc2626; }
+    .ev.run_started { border-color: #7c3aed; background: #f5f3ff; }
+    .ev.run_started b { color: #7c3aed; }
+    .ev.run_finished { border-color: #16a34a; background: #f0fdf4; }
+    .ev.run_finished b { color: #15803d; }
+    .ev img { max-width: 340px; display: block; margin-top: .4rem; border-radius: 4px; border: 1px solid #e5e7eb; }
+    #status-bar { font-size: .78rem; color: #6b7280; margin-top: .5rem; min-height: 1.2em; }
+  </style>
+</head>
+<body>
+  <h1>QA Tester Agent</h1>
+
+  <div class="form-grid">
+    <div class="full">
+      <label>Feature URL <span class="hint">(required)</span></label>
+      <input id="url" placeholder="https://app.example.com/dashboard/automations" />
+    </div>
+
+    <div class="full">
+      <label>Feature brief <span class="hint">(optional — describe what the feature should do)</span></label>
+      <textarea id="brief" rows="3" placeholder="e.g. Users can create automations that trigger on document upload and populate the risk register."></textarea>
+    </div>
+
+    <hr class="section-divider" />
+    <div class="section-label">App login <span style="font-weight:400;text-transform:none;letter-spacing:0;color:#9ca3af">(optional — credentials stay in memory, never logged)</span></div>
+
+    <div>
+      <label>Email / username</label>
+      <input id="username" placeholder="you@company.com" autocomplete="off" />
+    </div>
+    <div>
+      <label>Password</label>
+      <input id="password" type="password" placeholder="••••••••" autocomplete="off" />
+    </div>
+
+    <hr class="section-divider" />
+    <div class="section-label">Email 2FA login <span style="font-weight:400;text-transform:none;letter-spacing:0;color:#9ca3af">(optional)</span></div>
+    <div class="two-fa-note full">
+      <b>Only needed if the app sends a one-time code to your inbox.</b>
+      When you log in and the app emails a verification code (e.g. via Clerk), the agent opens
+      a second browser tab, signs in to your webmail, reads the freshest code, and closes the tab.
+      Leave blank if the app does not require email 2FA — or if you are willing to accept
+      Blocked coverage for authenticated flows.
+    </div>
+
+    <div>
+      <label>Outlook / webmail address</label>
+      <input id="email_address" placeholder="you@outlook.com" autocomplete="off" />
+    </div>
+    <div>
+      <label>Email password or app password</label>
+      <input id="email_password" type="password" placeholder="••••••••" autocomplete="off" />
+    </div>
+  </div>
+
+  <button id="go">Run QA</button>
+  <div id="status-bar"></div>
+  <div id="report-links" style="margin-top:.75rem"></div>
+
+  <div id="log"></div>
+
+  <script>
+    const logEl = document.getElementById('log');
+    const statusBar = document.getElementById('status-bar');
+    const goBtn = document.getElementById('go');
+
+    function add(ev) {
+      const div = document.createElement('div');
+      div.className = 'ev ' + (ev.type || '');
+      let html = '<b>' + (ev.type || '') + '</b> ';
+      if (ev.name) html += '<span style="font-weight:600">' + ev.name + '</span> — ';
+      const body = ev.output || ev.content || ev.message || '';
+      // truncate very long tool outputs in the UI (full text is in events.jsonl)
+      html += body.length > 600 ? body.slice(0, 600) + '…' : body;
+      div.innerHTML = html;
+      if (ev.screenshot) {
+        const img = document.createElement('img');
+        img.src = '/artifact?path=' + encodeURIComponent(ev.screenshot);
+        div.appendChild(img);
+      }
+      logEl.appendChild(div);
+      window.scrollTo(0, document.body.scrollHeight);
+    }
+
+    goBtn.onclick = async () => {
+      logEl.innerHTML = '';
+      document.getElementById('report-links').innerHTML = '';
+      statusBar.textContent = 'Starting run…';
+      goBtn.disabled = true;
+
+      const username = document.getElementById('username').value.trim() || null;
+      const password = document.getElementById('password').value || null;
+      const email_address = document.getElementById('email_address').value.trim() || null;
+      const email_password = document.getElementById('email_password').value || null;
+
+      // Normalize URL — add https:// if no scheme given (e.g. user typed "enlaye.dev")
+      let rawUrl = document.getElementById('url').value.trim();
+      if (rawUrl && !/^https?:\/\//i.test(rawUrl)) rawUrl = 'https://' + rawUrl;
+
+      if (!rawUrl) {
+        statusBar.textContent = 'Please enter a feature URL.';
+        goBtn.disabled = false;
+        return;
+      }
+
+      // Warn if app creds are provided but email 2FA creds are not — common "stuck" scenario.
+      if (username && password && !email_address) {
+        statusBar.textContent =
+          'Note: if the app sends an email verification code on login, testing will be limited ' +
+          'to pre-auth flows. Supply an Outlook / webmail login above to enable full coverage.';
+      }
+
+      const body = {
+        url: rawUrl,
+        brief: document.getElementById('brief').value.trim() || null,
+        username,
+        password,
+        email_address,
+        email_password,
+      };
+
+      let run_id;
+      try {
+        const r = await fetch('/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        ({ run_id } = await r.json());
+      } catch (e) {
+        statusBar.textContent = 'Failed to start run: ' + e.message;
+        goBtn.disabled = false;
+        return;
+      }
+
+      statusBar.textContent = 'Run ' + run_id.slice(0, 8) + ' in progress…';
+
+      const es = new EventSource('/events/' + run_id);
+      es.onmessage = (e) => {
+        const ev = JSON.parse(e.data);
+        add(ev);
+        if (ev.type === 'run_finished') {
+          es.close();
+          goBtn.disabled = false;
+          statusBar.textContent = 'Run ' + run_id.slice(0, 8) + ' finished.';
+          // Report routes are keyed by the run-DIR name, which the runner emits as thread_id
+          // (NOT the SSE run_id from /run — they are different uuids).
+          const tid = ev.thread_id;
+          if (tid) {
+            document.getElementById('report-links').innerHTML =
+              '<a href="/report/' + tid + '" target="_blank" ' +
+              'style="display:inline-block;padding:.5rem 1rem;background:#16a34a;color:#fff;' +
+              'border-radius:6px;text-decoration:none;font-weight:600">View Report &rarr;</a> ' +
+              '<a href="/report/' + tid + '/download" ' +
+              'style="margin-left:.5rem;color:#2563eb">Download standalone</a>';
+          }
+        }
+        if (ev.type === 'error') {
+          statusBar.textContent = 'Error: ' + (ev.message || 'unknown');
+        }
+      };
+      es.onerror = () => {
+        es.close();
+        goBtn.disabled = false;
+        statusBar.textContent = 'Connection lost.';
+      };
+    };
+  </script>
+</body>
+</html>

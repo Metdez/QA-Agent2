@@ -1,0 +1,43 @@
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Project-root .env (two parents up from this file: qa_agent -> src -> project-root)
+_ENV = Path(__file__).resolve().parents[2] / ".env"
+_PROJECT = Path(__file__).resolve().parents[2]  # qa-agent/
+
+
+class Settings(BaseSettings):
+    """Runtime config, loaded from the workspace-root .env and QA_* env vars.
+
+    `populate_by_name=True` lets tests construct Settings(headless=True, ...) by
+    field name while env vars populate via their external aliases.
+    """
+
+    model_config = SettingsConfigDict(
+        env_file=str(_ENV), extra="ignore", populate_by_name=True
+    )
+
+    openrouter_key: str = Field(default="", validation_alias="OPENROUTER")
+    model: str = Field(default="openai/gpt-5.5", validation_alias="QA_MODEL")  # swappable
+    headless: bool = Field(default=False, validation_alias="QA_HEADLESS")
+    max_tokens: int = Field(default=16000, validation_alias="QA_MAX_TOKENS")  # per-call output cap
+    imap_host: str = Field(default="outlook.office365.com", validation_alias="QA_IMAP_HOST")
+    imap_port: int = Field(default=993, validation_alias="QA_IMAP_PORT")
+    # Webmail sign-in page used to read 2FA codes in-browser when IMAP is disabled.
+    webmail_url: str = Field(
+        default="https://outlook.office.com/mail/", validation_alias="QA_WEBMAIL_URL"
+    )
+
+    # Console logging verbosity for the deterministic login/2FA flow (DEBUG|INFO|WARNING).
+    log_level: str = Field(default="INFO", validation_alias="QA_LOG_LEVEL")
+    # LangSmith tracing (optional): drop LANGSMITH_API_KEY in .env to auto-trace every run.
+    langsmith_api_key: str = Field(default="", validation_alias="LANGSMITH_API_KEY")
+    langsmith_project: str = Field(default="qa-agent", validation_alias="LANGSMITH_PROJECT")
+    langsmith_endpoint: str = Field(default="", validation_alias="LANGSMITH_ENDPOINT")
+
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    artifacts_dir: Path = _PROJECT / ".runs"
+    allow_destructive: bool = False
+    allow_outbound: bool = False

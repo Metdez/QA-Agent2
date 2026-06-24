@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sample App</title></head>
+<body>
+  <h1 id="title">Sample App</h1>
+  <button id="make">Create automation</button>
+  <button id="boom" onclick="console.error('synthetic console error'); fetch('/__missing__')">Trigger error</button>
+  <input id="name" type="text" placeholder="name" />
+  <p id="result"></p>
+  <script>
+    document.getElementById('make').addEventListener('click', () => {
+      document.getElementById('result').textContent = 'created: ' +
+        (document.getElementById('name').value || 'unnamed');
+    });
+  </script>
+</body>
+</html>

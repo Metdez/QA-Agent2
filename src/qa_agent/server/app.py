@@ -1,0 +1,129 @@
+import asyncio
+import json
+import uuid
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from sse_starlette.sse import EventSourceResponse
+
+from qa_agent.config import Settings
+from qa_agent.inbox import EmailAccount
+from qa_agent.runner import run_qa  # patched in tests
+from qa_agent.report.html import render_html
+from qa_agent.report.schema import QAReport
+from qa_agent.secrets import Credentials
+
+app = FastAPI(title="QA Tester Agent")
+
+_STATIC = Path(__file__).resolve().parent / "static"
+app.mount("/static", StaticFiles(directory=str(_STATIC)), name="static")
+
+# run_id -> asyncio.Queue of event dicts
+_QUEUES: dict[str, asyncio.Queue] = {}
+
+
+class RunRequest(BaseModel):
+    url: str
+    brief: str | None = None
+    username: str | None = None
+    password: str | None = None
+    email_address: str | None = None  # Outlook/email login for fetching 2FA codes
+    email_password: str | None = None
+
+
+@app.get("/")
+def index() -> FileResponse:
+    return FileResponse(str(_STATIC / "index.html"))
+
+
+@app.post("/run")
+async def start_run(req: RunRequest) -> dict:
+    settings = Settings()
+    run_id = uuid.uuid4().hex
+    queue: asyncio.Queue = asyncio.Queue()
+    _QUEUES[run_id] = queue
+    creds = Credentials(req.username, req.password) if req.username and req.password else None
+    email_account = (
+        EmailAccount(req.email_address, req.email_password, settings.imap_host, settings.imap_port)
+        if req.email_address and req.email_password
+        else None
+    )
+
+    async def _drive() -> None:
+        try:
+            async for ev in run_qa(
+                req.url, req.brief, creds, settings, email_account=email_account
+            ):
+                await queue.put(ev)
+        except Exception as exc:  # surface failures to the live view
+            await queue.put({"type": "error", "message": str(exc)})
+        finally:
+            await queue.put({"type": "__done__"})
+
+    asyncio.create_task(_drive())
+    return {"run_id": run_id}
+
+
+@app.get("/events/{run_id}")
+async def events(run_id: str) -> EventSourceResponse:
+    queue = _QUEUES.get(run_id)
+
+    async def _gen():
+        if queue is None:
+            yield {"data": json.dumps({"type": "error", "message": "unknown run"})}
+            return
+        while True:
+            ev = await queue.get()
+            if ev.get("type") == "__done__":
+                break
+            yield {"data": json.dumps(ev)}
+        _QUEUES.pop(run_id, None)
+
+    return EventSourceResponse(_gen())
+
+
+@app.get("/artifact")
+def artifact(path: str = Query(...)) -> FileResponse:
+    settings = Settings()
+    p = Path(path).resolve()
+    # only serve files under the artifacts dir (is_relative_to avoids the sibling-prefix
+    # bypass that a plain str.startswith check allows, e.g. '.runs' vs '.runs-evil')
+    if not p.is_relative_to(settings.artifacts_dir.resolve()) or not p.exists():
+        raise HTTPException(status_code=404)
+    return FileResponse(str(p))
+
+
+def _safe_run_dir(run_id: str) -> Path:
+    """Resolve a run dir under the artifacts dir; 404 on traversal or if it doesn't exist."""
+    settings = Settings()
+    base = settings.artifacts_dir.resolve()
+    run_dir = (base / run_id).resolve()
+    # is_relative_to (not str.startswith) so a sibling dir like '.runs-evil' can't pass
+    if not run_dir.is_relative_to(base) or not run_dir.is_dir():
+        raise HTTPException(status_code=404)
+    return run_dir
+
+
+@app.get("/report/{run_id}")
+def report(run_id: str) -> HTMLResponse:
+    run_dir = _safe_run_dir(run_id)
+    rj = run_dir / "report.json"
+    if not rj.exists():
+        raise HTTPException(status_code=404)
+    try:
+        qa_report = QAReport.model_validate_json(rj.read_text(encoding="utf-8"))
+    except Exception as exc:  # malformed or pre-schema report.json -> clean error, not a 500 stack
+        raise HTTPException(status_code=500, detail=f"report.json could not be parsed: {exc}")
+    return HTMLResponse(render_html(qa_report, run_dir=run_dir, embed=False))
+
+
+@app.get("/report/{run_id}/download")
+def report_download(run_id: str) -> FileResponse:
+    run_dir = _safe_run_dir(run_id)
+    f = run_dir / "report.html"
+    if not f.exists():
+        raise HTTPException(status_code=404)
+    return FileResponse(str(f), media_type="text/html", filename=f"qa-report-{run_id[:8]}.html")

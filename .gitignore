@@ -1,0 +1,8 @@
+.runs/
+__pycache__/
+*.pyc
+
+# Secrets — never commit. logins.md holds plaintext test credentials.
+logins.md
+.env
+*.local

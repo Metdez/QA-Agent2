@@ -1,0 +1,241 @@
+import json
+import re
+import uuid
+from pathlib import Path
+from typing import Any, AsyncIterator, Callable
+
+from qa_agent.agent import build_agent
+from qa_agent.browser.auth_flow import complete_login
+from qa_agent.browser.session import BrowserSession
+from qa_agent.config import Settings
+from qa_agent.inbox import EmailAccount
+from qa_agent.obs import (
+    add_run_log_file,
+    configure_logging,
+    enable_tracing,
+    get_logger,
+    remove_run_log_file,
+)
+from qa_agent.report.html import render_html
+from qa_agent.report.schema import QAReport
+from qa_agent.secrets import Credentials
+
+log = get_logger(__name__)
+
+
+def _normalize_url(url: str) -> str:
+    """Ensure the URL has an https:// scheme so Playwright can navigate to it.
+    Playwright's goto() raises an Error on schemeless input like 'enlaye.dev'."""
+    url = url.strip()
+    if url and not url.startswith(("http://", "https://")):
+        url = "https://" + url
+    return url
+
+
+def _append_event(events_path: Path, ev: dict) -> None:
+    """Append one streamed event to the per-run events.jsonl (best-effort; never breaks a run)."""
+    try:
+        with events_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(ev, default=str) + "\n")
+    except Exception:  # disk/serialization hiccup must not abort the QA run
+        pass
+
+
+def _save_report(run_dir: Path, last_message: str | None, structured) -> None:
+    """Persist the final QAReport to report.json. Prefer the structured response; fall back to a
+    JSON string in the last model message."""
+    data = None
+    if structured is not None:
+        data = structured.model_dump() if hasattr(structured, "model_dump") else structured
+    elif last_message:
+        try:
+            data = json.loads(last_message)
+        except Exception:
+            data = None
+    if data is not None:
+        (run_dir / "report.json").write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
+
+
+def _save_html_report(run_dir: Path) -> None:
+    """Best-effort: render the standalone interactive HTML report from report.json.
+    Never breaks a run — a failure here just means report.json is still available."""
+    rj = run_dir / "report.json"
+    if not rj.exists():
+        return
+    try:
+        report = QAReport.model_validate_json(rj.read_text(encoding="utf-8"))
+        (run_dir / "report.html").write_text(
+            render_html(report, run_dir=run_dir, embed=True), encoding="utf-8"
+        )
+    except Exception as exc:
+        log.warning("could not write report.html: %s", exc)
+
+
+def _snippet(text: str, n: int = 200) -> str:
+    text = " ".join((text or "").split())
+    return text if len(text) <= n else text[:n] + "…"
+
+
+def _flatten_tool_content(content) -> tuple[str, str | None]:
+    """Return (human-text, screenshot_path|None) from a tool message whose content may be a
+    string or a list of content blocks (text + image_url). Image data-urls are never surfaced."""
+    if isinstance(content, list):
+        text = " ".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+    else:
+        text = content or ""
+    m = re.search(r"(\S+\.png)", text)
+    return text, (m.group(1) if m else None)
+
+
+async def stream_events(agent, agent_input: dict, thread_id: str) -> AsyncIterator[dict]:
+    """Consume a compiled graph's update stream and yield UI-friendly events.
+
+    Event shapes:
+      {"type": "message", "content": str}
+      {"type": "tool", "name": str, "output": str, "screenshot": str | None}
+    """
+    config = {"configurable": {"thread_id": thread_id}}
+    async for chunk in agent.astream(agent_input, config=config, stream_mode="updates"):
+        for node, payload in chunk.items():
+            for msg in (payload or {}).get("messages", []):
+                name = getattr(msg, "name", None)
+                content = getattr(msg, "content", "") or ""
+                if name:  # tool message
+                    text, screenshot = _flatten_tool_content(content)
+                    log.info("tool %s -> %s", name, _snippet(text))
+                    yield {"type": "tool", "name": name, "output": text, "screenshot": screenshot}
+                elif content and isinstance(content, str):
+                    log.info("model: %s", _snippet(content))
+                    yield {"type": "message", "content": content}
+
+
+def build_input(
+    feature_url: str,
+    brief: str | None,
+    login_status: str | None,
+    current_url: str | None,
+) -> dict[str, Any]:
+    """Compose the first agent message as oriented FACTS: auth state, live location, the
+    feature target, mission, scope, and the mandatory first step. Branches on whether the
+    deterministic pre-login succeeded."""
+    authed = bool(login_status) and "login complete" in login_status.lower()
+    if login_status is None:
+        auth = (
+            "AUTH STATE: No credentials were supplied. The browser has been navigated to the "
+            "feature URL. If the snapshot shows a sign-in screen, record ONE Blocked test case "
+            "('Authentication required — feature redirects to sign-in'), list authenticated "
+            "flows as coverage gaps, collect console/network health, and produce the report. "
+            "Do NOT interact with the login form (no clicks, no typing, no validation tests). "
+            "The sign-in page is the auth gate, not the feature under test."
+        )
+    elif authed:
+        auth = ("AUTH STATE: You are already authenticated — a deterministic login step ran "
+                "before you started and succeeded. Do NOT look for, navigate to, or attempt to "
+                "log in or use a sign-in flow, and do NOT call the `login` tool. It is already done.")
+    else:
+        auth = (
+            f"AUTH STATE: Login could not be completed — {login_status}. You are NOT "
+            "authenticated. "
+            "IMPORTANT: Do NOT test the login form itself (field validation, button labels, "
+            "etc.) — that is not the feature under test. Instead: (1) take a snapshot at the "
+            "feature URL, (2) write one Blocked test case noting that authentication is "
+            "required, (3) list all authenticated flows as coverage gaps, and (4) produce the "
+            "report. Keep pre-auth testing brief; do not invent filler tests."
+        )
+    location = current_url or feature_url
+    scope = (f"SCOPE: Judge each main flow against this brief.\n{brief}" if brief else
+             "SCOPE: No brief — test for crashes, HTTP 5xx, console errors, and visibly broken UI only.")
+    text = (
+        f"{auth}\n\n"
+        f"CURRENT LOCATION: The browser is open at {location}.\n\n"
+        f"FEATURE TO TEST: {feature_url}. If your current location differs, `navigate` there first.\n\n"
+        "MISSION: Exercise this feature's main flows and produce a QAReport.\n\n"
+        f"{scope}\n\n"
+        "FIRST STEP: Call `snapshot` to see the page before doing anything else."
+    )
+    return {"messages": text}
+
+
+async def _login(session: BrowserSession, url: str, settings: Settings) -> str | None:
+    """Best-effort pre-login (incl. email 2FA) before the agent starts. Returns the status
+    string (e.g. 'login complete; now at <url>' or a Blocked reason) so the runner can orient
+    the agent. Non-fatal: returns a status note on error rather than raising. Password never logged."""
+    try:
+        await session.page.goto(url, wait_until="domcontentloaded")
+        return await complete_login(session, settings)
+    except Exception as exc:  # surface, do not swallow into silence
+        return f"login step errored before testing ({type(exc).__name__}); auth state unknown"
+
+
+async def _reset_to_feature_url(session: BrowserSession, url: str) -> None:
+    """After a blocked/failed login, put the browser at the feature URL so the agent
+    starts in the right context rather than on a 2FA page or about:blank."""
+    try:
+        await session.page.goto(url, wait_until="domcontentloaded")
+    except Exception:
+        pass  # best-effort; agent will navigate if needed
+
+
+async def run_qa(
+    url: str,
+    brief: str | None,
+    creds: Credentials | None,
+    settings: Settings,
+    agent_factory: Callable = build_agent,
+    email_account: EmailAccount | None = None,
+) -> AsyncIterator[dict]:
+    """Top-level run: start browser, optional login, stream agent events, then clean up.
+
+    Everything is persisted under `run_dir` (`<artifacts>/<thread_id>/`): `run.log` (detailed
+    log), `events.jsonl` (every streamed event), `report.json` (final QAReport), and the
+    step-NNN.png screenshots. The whole run also auto-traces to LangSmith when a key is set.
+    """
+    url = _normalize_url(url)  # ensure https:// scheme; Playwright errors on schemeless input
+    configure_logging(settings.log_level, settings.artifacts_dir)
+    enable_tracing(settings)  # warns (does not trace) unless LANGSMITH_API_KEY is set
+    thread_id = uuid.uuid4().hex
+    run_dir = settings.artifacts_dir / thread_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    run_handler = add_run_log_file(run_dir)
+    events_path = run_dir / "events.jsonl"
+    last_message: str | None = None
+    log.info("run %s starting — url=%s, brief=%s, login=%s, mailbox=%s · logs+evidence in %s",
+             thread_id[:8], url, "yes" if brief else "no",
+             "yes" if creds else "no", "yes" if email_account else "no", run_dir)
+
+    def _emit(ev: dict) -> dict:
+        _append_event(events_path, ev)
+        return ev
+
+    session = BrowserSession(headless=settings.headless, artifacts_dir=run_dir)
+    session.credentials = creds  # in-memory only; consumed by pre-login + the `login` tool
+    session.email_account = email_account  # in-memory only; consumed by the email-2FA tool
+    yield _emit({"type": "run_started", "thread_id": thread_id, "url": url})
+    await session.start()
+    try:
+        login_status: str | None = None
+        if creds:
+            login_status = await _login(session, url, settings)
+        authed = bool(login_status) and "login complete" in login_status.lower()
+        if not authed:
+            # Always put the browser at the feature URL when not authenticated:
+            # - no creds: browser is still at about:blank (never navigated)
+            # - creds but 2FA/error blocked: browser may be stuck on the auth challenge page
+            # Either way the agent should start at the right place, not navigate itself.
+            await _reset_to_feature_url(session, url)
+        agent = agent_factory(session, settings)
+        first = build_input(url, brief, login_status, session.page.url)
+        async for ev in stream_events(agent, first, thread_id):
+            if ev.get("type") == "message":
+                last_message = ev.get("content")
+            yield _emit(ev)
+    except Exception as exc:
+        log.warning("run %s error: %s", thread_id[:8], exc)
+        yield _emit({"type": "error", "message": str(exc)})
+    finally:
+        await session.stop()
+        _save_report(run_dir, last_message, None)
+        _save_html_report(run_dir)
+        log.info("run %s finished — evidence in %s", thread_id[:8], run_dir)
+        yield _emit({"type": "run_finished", "thread_id": thread_id})
+        remove_run_log_file(run_handler)

@@ -1,0 +1,13 @@
+deepagents
+langchain-openai
+playwright
+fastapi
+uvicorn[standard]
+sse-starlette
+pydantic>=2
+pydantic-settings
+Pillow
+python-dotenv
+pytest
+pytest-asyncio
+httpx

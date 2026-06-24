@@ -1,0 +1,26 @@
+<!doctype html>
+<html>
+<head><title>Sign in</title></head>
+<body>
+  <h1>Sign in to TestApp</h1>
+  <p>Welcome back! Please sign in to continue</p>
+  <form id="f">
+    <input type="email" id="email" name="email" placeholder="Email address" autocomplete="username">
+    <input type="password" id="password" name="password" placeholder="Password" autocomplete="current-password">
+    <button type="submit">Continue</button>
+  </form>
+  <script>
+    // Mimic an SPA: mount the form a tick after load, and redirect on valid creds.
+    document.getElementById('f').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var em = document.getElementById('email').value;
+      var pw = document.getElementById('password').value;
+      if (em === 'demo@example.com' && pw === 'secret') {
+        window.location.href = 'dashboard.html';
+      } else {
+        document.body.insertAdjacentHTML('beforeend', '<p id="err">Invalid credentials</p>');
+      }
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,146 @@
+<!doctype html>
+<html>
+<head><title>Outlook</title></head>
+<body>
+  <div id="login">
+    <h1>Sign in</h1>
+    <input type="email" id="email" name="loginfmt" placeholder="Email">
+    <input type="password" id="password" name="passwd" placeholder="Password">
+    <button id="next" type="submit">Sign in</button>
+  </div>
+  <script>
+    // Mimic webmail: on valid sign-in render a message list. The verification code lives ONLY
+    // in the opened message's reading pane — the list rows carry no digits — so the extractor
+    // must open the newest message and read its body (not scrape stale numbers off the page).
+    //
+    // The URL ?scenario= query parameter selects which inbox layout to render:
+    //   (default / missing)  — single Focused inbox, code in reading pane of row 0
+    //   focused_other        — Focused/Other split; Clerk email is in "Other", not "Focused"
+    //   delayed_render       — message list appears 1.5 s after login (simulates SPA boot lag)
+    //   newer_non_code_email — row 0 is a newsletter (no code); Clerk email is row 1
+    //   snippet_code         — code is visible in the row snippet, no need to open the message
+
+    var scenario = new URLSearchParams(location.search).get('scenario') || 'default';
+
+    function buildFocusedInbox() {
+      return (
+        '<div role="tablist">' +
+          '<div role="tab" aria-selected="true">Focused</div>' +
+          '<div role="tab" id="tab-other" aria-selected="false">Other</div>' +
+        '</div>' +
+        '<div id="focused-pane">' +
+          '<div role="listbox" aria-label="Message list">' +
+            '<div role="option" id="msg0">Enlaye — Sign-in verification — just now</div>' +
+            '<div role="option" id="msg1">Newsletter — weekly digest 2024</div>' +
+          '</div>' +
+        '</div>' +
+        '<div id="pane" role="document"></div>'
+      );
+    }
+
+    function attachMsgClick(msgId, code) {
+      var el = document.getElementById(msgId);
+      if (!el) return;
+      el.addEventListener('click', function () {
+        document.getElementById('pane').innerText =
+          'Enlaye verification code\n' +
+          'Your verification code is ' + code + '. It expires in 10 minutes.';
+      });
+    }
+
+    document.getElementById('next').addEventListener('click', function (e) {
+      e.preventDefault();
+      var em = document.getElementById('email').value;
+      var pw = document.getElementById('password').value;
+
+      if (em !== 'qa@outlook.com' || pw !== 'app-pass') {
+        // Leave password field visible — triggers the "sign-in did not complete" guard.
+        return;
+      }
+
+      function renderInbox() {
+        if (scenario === 'focused_other') {
+          // Focused/Other split: the Clerk email is NOT in Focused — it is in Other.
+          document.body.innerHTML =
+            '<div role="tablist">' +
+              '<div role="tab" id="tab-focused" aria-selected="true">Focused</div>' +
+              '<div role="tab" id="tab-other"  aria-selected="false">Other</div>' +
+            '</div>' +
+            // Focused pane: only a newsletter — no verification email here
+            '<div id="focused-pane">' +
+              '<div role="listbox" aria-label="Message list" id="focused-list">' +
+                '<div role="option" id="msg-newsletter">Newsletter — weekly digest 2024</div>' +
+              '</div>' +
+            '</div>' +
+            // Other pane: contains the Clerk email (hidden initially)
+            '<div id="other-pane" style="display:none">' +
+              '<div role="listbox" aria-label="Message list" id="other-list">' +
+                '<div role="option" id="msg-clerk">Enlaye — Sign-in verification — just now</div>' +
+              '</div>' +
+            '</div>' +
+            '<div id="pane" role="document"></div>';
+
+          // Clicking the Other tab reveals the other-pane and hides focused-pane.
+          document.getElementById('tab-other').addEventListener('click', function () {
+            document.getElementById('focused-pane').style.display = 'none';
+            document.getElementById('other-pane').style.display = '';
+            this.setAttribute('aria-selected', 'true');
+            document.getElementById('tab-focused').setAttribute('aria-selected', 'false');
+          });
+
+          // The clerk row in Other opens the reading pane on click.
+          document.getElementById('msg-clerk').addEventListener('click', function () {
+            document.getElementById('pane').innerText =
+              'Enlaye verification code\n' +
+              'Your verification code is 135791. It expires in 10 minutes.';
+          });
+
+        } else if (scenario === 'delayed_render') {
+          // Show an empty body for 1.5 s, then render the inbox — simulates OWA SPA boot lag.
+          document.body.innerHTML = '<div id="loading">Loading mail…</div>';
+          setTimeout(function () {
+            document.body.innerHTML = buildFocusedInbox();
+            attachMsgClick('msg0', '246810');
+          }, 1500);
+
+        } else if (scenario === 'newer_non_code_email') {
+          // Row 0 is a newsletter that arrived after the Clerk email — has no code.
+          // Row 1 is the Clerk verification email. The code finder must scan past row 0.
+          document.body.innerHTML =
+            '<div role="listbox" aria-label="Message list">' +
+              '<div role="option" id="msg0">Newsletter — Hot deals this week!</div>' +
+              '<div role="option" id="msg1">Enlaye — Sign-in verification — 2 min ago</div>' +
+            '</div>' +
+            '<div id="pane" role="document"></div>';
+          // Row 0 (newsletter) click: populate pane with irrelevant text (no code)
+          document.getElementById('msg0').addEventListener('click', function () {
+            document.getElementById('pane').innerText =
+              'Newsletter body. Great deals await you at our store.';
+          });
+          // Row 1 (clerk) click: populate pane with the code
+          document.getElementById('msg1').addEventListener('click', function () {
+            document.getElementById('pane').innerText =
+              'Enlaye verification code\n' +
+              'Your verification code is 998877. It expires in 10 minutes.';
+          });
+
+        } else if (scenario === 'snippet_code') {
+          // The code is directly visible in the row snippet — no need to open the message.
+          document.body.innerHTML =
+            '<div role="listbox" aria-label="Message list">' +
+              '<div role="option" id="msg0">Enlaye — 112233 is your verification code — just now</div>' +
+            '</div>' +
+            '<div id="pane" role="document"></div>';
+
+        } else {
+          // Default scenario: single Focused inbox, code only in reading pane.
+          document.body.innerHTML = buildFocusedInbox();
+          attachMsgClick('msg0', '246810');
+        }
+      }
+
+      renderInbox();
+    });
+  </script>
+</body>
+</html>
