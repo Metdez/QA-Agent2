@@ -1,7 +1,9 @@
 import pytest
 
+from qa_agent.config import Settings
 from qa_agent.store import RunRecord, RunStore
-from qa_agent.store.local import LocalRunStore
+from qa_agent.store.factory import build_stores
+from qa_agent.store.local import LocalContextStore, LocalRunStore
 
 ORG = "00000000-0000-0000-0000-000000000001"
 
@@ -63,9 +65,6 @@ async def test_sweep_orphans_marks_running_as_error(store):
     assert (await store.get_run(ORG, "a")).status == "error"
 
 
-from qa_agent.store.local import LocalContextStore
-
-
 async def test_context_store_round_trips(tmp_path):
     cs = LocalContextStore(tmp_path / "ctx")
     assert await cs.load_context(ORG) == ""          # empty default, never errors
@@ -79,12 +78,41 @@ async def test_context_store_isolated_per_org(tmp_path):
     assert await cs.load_context("other") == ""
 
 
-from qa_agent.config import Settings
-from qa_agent.store.factory import build_stores
-
-
 def test_factory_uses_local_when_no_supabase(tmp_path):
     settings = Settings(artifacts_dir=tmp_path, supabase_url="")
     run_store, ctx_store = build_stores(settings)
     assert isinstance(run_store, LocalRunStore)
     assert isinstance(ctx_store, LocalContextStore)
+
+
+# --- Fix 1: Path traversal security tests (TDD — written before the guard) ---
+
+async def test_save_artifact_rejects_traversal_name(store):
+    await store.create_run(RunRecord(id="abc", org_id=ORG, url="https://x.test"))
+    with pytest.raises(ValueError):
+        await store.save_artifact(ORG, "abc", "../escape.txt", b"x", "text/plain")
+
+
+async def test_artifact_bytes_rejects_traversal_name(store):
+    await store.create_run(RunRecord(id="abc", org_id=ORG, url="https://x.test"))
+    with pytest.raises(ValueError):
+        await store.artifact_bytes(ORG, "abc", "../../etc/passwd")
+
+
+async def test_rejects_traversal_run_id(store):
+    with pytest.raises(ValueError):
+        await store.append_event("../evil", {"type": "x"})
+
+
+# --- Fix 4: Wrong-org isolation tests ---
+
+async def test_artifact_bytes_wrong_org_returns_none(store):
+    await store.create_run(RunRecord(id="abc", org_id=ORG, url="https://x.test"))
+    await store.save_artifact(ORG, "abc", "f.txt", b"data", "text/plain")
+    assert await store.artifact_bytes("other-org", "abc", "f.txt") is None
+
+
+async def test_list_runs_excludes_other_orgs(store):
+    await store.create_run(RunRecord(id="a", org_id=ORG, url="https://1.test"))
+    await store.create_run(RunRecord(id="b", org_id="other-org", url="https://2.test"))
+    assert [r.id for r in await store.list_runs(ORG)] == ["a"]

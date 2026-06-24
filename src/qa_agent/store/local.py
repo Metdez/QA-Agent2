@@ -1,13 +1,23 @@
 import json
 import os
+import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+from qa_agent.context_store import MAX_CONTEXT_BYTES as _MAX_CONTEXT_BYTES
 from qa_agent.store.types import RunRecord
 
 _META = "run.json"
 _EVENTS = "events.jsonl"
+
+_SAFE_SEGMENT = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def _validate_segment(seg: str, what: str) -> str:
+    if not seg or seg in (".", "..") or "/" in seg or "\\" in seg or not _SAFE_SEGMENT.fullmatch(seg):
+        raise ValueError(f"invalid {what}: {seg!r}")
+    return seg
 
 
 def _now() -> datetime:
@@ -18,11 +28,15 @@ class LocalRunStore:
     """Filesystem-backed run store. One directory per run under `root/<run_id>/`."""
 
     def __init__(self, root: Path):
-        self.root = Path(root)
+        self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
 
     def _dir(self, run_id: str) -> Path:
-        return self.root / run_id
+        _validate_segment(run_id, "run_id")
+        d = (self.root / run_id).resolve()
+        if not d.is_relative_to(self.root):
+            raise ValueError(f"invalid run_id: {run_id!r}")
+        return d
 
     def _write_meta(self, rec: RunRecord) -> None:
         d = self._dir(rec.id)
@@ -108,18 +122,23 @@ class LocalRunStore:
 
     async def save_artifact(self, org_id: str, run_id: str, name: str,
                             data: bytes, content_type: str) -> None:
+        _validate_segment(name, "artifact name")
         d = self._dir(run_id)
+        artifact_path = (d / name).resolve()
+        if not artifact_path.is_relative_to(d.resolve()):
+            raise ValueError(f"invalid artifact name: {name!r}")
         d.mkdir(parents=True, exist_ok=True)
-        (d / name).write_bytes(data)
+        artifact_path.write_bytes(data)
 
     async def artifact_bytes(self, org_id: str, run_id: str, name: str) -> bytes | None:
+        _validate_segment(name, "artifact name")
         if await self.get_run(org_id, run_id) is None:
             return None
-        f = self._dir(run_id) / name
-        return f.read_bytes() if f.exists() else None
-
-
-_MAX_CONTEXT_BYTES = 16 * 1024  # single source: keep equal to context_store.MAX_CONTEXT_BYTES
+        d = self._dir(run_id)
+        artifact_path = (d / name).resolve()
+        if not artifact_path.is_relative_to(d.resolve()):
+            raise ValueError(f"invalid artifact name: {name!r}")
+        return artifact_path.read_bytes() if artifact_path.exists() else None
 
 
 class LocalContextStore:
