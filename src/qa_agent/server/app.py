@@ -15,6 +15,7 @@ from qa_agent.runner import run_qa  # patched in tests
 from qa_agent.report.html import render_html
 from qa_agent.report.schema import QAReport
 from qa_agent.secrets import Credentials
+from qa_agent.context_store import load_master_context, save_master_context
 
 app = FastAPI(title="QA Tester Agent")
 
@@ -23,6 +24,12 @@ app.mount("/static", StaticFiles(directory=str(_STATIC)), name="static")
 
 # run_id -> asyncio.Queue of event dicts
 _QUEUES: dict[str, asyncio.Queue] = {}
+
+MAX_CONTEXT_BYTES = 16 * 1024  # cap injected-into-every-call product context; prevents token bloat
+
+
+class ContextBody(BaseModel):
+    context: str
 
 
 class RunRequest(BaseModel):
@@ -37,6 +44,21 @@ class RunRequest(BaseModel):
 @app.get("/")
 def index() -> FileResponse:
     return FileResponse(str(_STATIC / "index.html"))
+
+
+@app.get("/context")
+def get_context() -> dict:
+    """Return the persisted master context. Empty state is {"context": ""}, never a 404."""
+    return {"context": load_master_context(Settings())}
+
+
+@app.put("/context")
+def put_context(body: ContextBody) -> dict:
+    """Persist master context. Rejects oversized bodies so it can't bloat every run's prompt."""
+    if len(body.context.encode("utf-8")) > MAX_CONTEXT_BYTES:
+        raise HTTPException(status_code=413, detail=f"context exceeds {MAX_CONTEXT_BYTES} bytes")
+    save_master_context(Settings(), body.context)
+    return {"ok": True}
 
 
 @app.post("/run")

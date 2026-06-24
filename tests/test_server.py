@@ -105,3 +105,37 @@ def test_safe_run_dir_rejects_sibling_prefix_traversal(tmp_path, monkeypatch):
     with pytest.raises(HTTPException) as exc:
         app_module._safe_run_dir("../runs-evil/testrun")
     assert exc.value.status_code == 404
+
+
+def _patch_context_file(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        app_module, "Settings", lambda: Settings(context_file=tmp_path / "ctx.md")
+    )
+
+
+def test_get_context_empty_state_returns_empty_string(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENROUTER", "k")
+    _patch_context_file(monkeypatch, tmp_path)
+    client = TestClient(app_module.app)
+    r = client.get("/context")
+    assert r.status_code == 200
+    assert r.json() == {"context": ""}
+
+
+def test_put_then_get_context_round_trips(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENROUTER", "k")
+    _patch_context_file(monkeypatch, tmp_path)
+    client = TestClient(app_module.app)
+    put = client.put("/context", json={"context": "Enlaye risk platform."})
+    assert put.status_code == 200
+    assert put.json() == {"ok": True}
+    assert client.get("/context").json() == {"context": "Enlaye risk platform."}
+
+
+def test_put_context_rejects_oversized_body(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENROUTER", "k")
+    _patch_context_file(monkeypatch, tmp_path)
+    client = TestClient(app_module.app)
+    big = "x" * (app_module.MAX_CONTEXT_BYTES + 1)
+    r = client.put("/context", json={"context": big})
+    assert r.status_code == 413
