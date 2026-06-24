@@ -50,6 +50,19 @@
 
   <div class="form-grid">
     <div class="full">
+      <label>Master context
+        <span class="hint">(about the product — saved once, reused on every run)</span>
+      </label>
+      <textarea id="master_context" rows="4" placeholder="e.g. Enlaye is a construction-document risk platform. Users are project controllers. 'Risk register' = the table at /risks. Known quirk: the first page load after login is slow."></textarea>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:.15rem">
+        <button id="save-context" type="button"
+          style="padding:.35rem .9rem;background:#374151;color:#fff;border:none;border-radius:5px;font:600 .8rem system-ui;cursor:pointer">Save context</button>
+        <span id="context-status" style="font-size:.75rem;color:#6b7280"></span>
+      </div>
+      <hr class="section-divider" />
+    </div>
+
+    <div class="full">
       <label>Feature URL <span class="hint">(required)</span></label>
       <input id="url" placeholder="https://app.example.com/dashboard/automations" />
     </div>
@@ -102,6 +115,61 @@
     const statusBar = document.getElementById('status-bar');
     const goBtn = document.getElementById('go');
 
+    const ctxEl = document.getElementById('master_context');
+    const ctxStatus = document.getElementById('context-status');
+    const saveCtxBtn = document.getElementById('save-context');
+    const CTX_MAX = 16 * 1024;            // must match app.py MAX_CONTEXT_BYTES
+    let savedContext = '';                // baseline for unsaved-change detection
+
+    const ctxBytes = () => new Blob([ctxEl.value]).size;
+    const ctxDirty = () => ctxEl.value !== savedContext;
+
+    function renderCtxStatus() {
+      const bytes = ctxBytes();
+      const over = bytes > CTX_MAX;
+      let msg = bytes + ' / ' + CTX_MAX + ' bytes';
+      if (over) msg += ' — too long, trim before saving';
+      else if (ctxDirty()) msg += ' — unsaved changes';
+      else msg += ' — saved ✓';
+      ctxStatus.textContent = msg;
+      ctxStatus.style.color = over ? '#dc2626' : (ctxDirty() ? '#b45309' : '#16a34a');
+    }
+
+    async function loadContext() {
+      try {
+        const r = await fetch('/context');
+        const { context } = await r.json();
+        ctxEl.value = context || '';
+        savedContext = ctxEl.value;
+      } catch (e) { /* leave empty; user can still type */ }
+      renderCtxStatus();
+    }
+
+    ctxEl.addEventListener('input', renderCtxStatus);
+
+    saveCtxBtn.onclick = async () => {
+      if (ctxBytes() > CTX_MAX) { renderCtxStatus(); return; }
+      saveCtxBtn.disabled = true;
+      try {
+        const r = await fetch('/context', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ context: ctxEl.value }),
+        });
+        if (!r.ok) throw new Error('save failed (' + r.status + ')');
+        savedContext = ctxEl.value;
+      } catch (e) {
+        ctxStatus.textContent = 'Save failed: ' + e.message;
+        ctxStatus.style.color = '#dc2626';
+        saveCtxBtn.disabled = false;
+        return;
+      }
+      saveCtxBtn.disabled = false;
+      renderCtxStatus();
+    };
+
+    loadContext();
+
     function add(ev) {
       const div = document.createElement('div');
       div.className = 'ev ' + (ev.type || '');
@@ -121,6 +189,12 @@
     }
 
     goBtn.onclick = async () => {
+      // The run reads master context from disk — block running with unsaved edits so the run
+      // can't silently use a stale value the operator thinks they changed.
+      if (ctxDirty()) {
+        statusBar.textContent = 'You have unsaved master-context changes — Save (or reload) before running.';
+        return;
+      }
       logEl.innerHTML = '';
       document.getElementById('report-links').innerHTML = '';
       statusBar.textContent = 'Starting run…';

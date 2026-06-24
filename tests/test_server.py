@@ -139,3 +139,12 @@ def test_put_context_rejects_oversized_body(tmp_path, monkeypatch):
     big = "x" * (app_module.MAX_CONTEXT_BYTES + 1)
     r = client.put("/context", json={"context": big})
     assert r.status_code == 413
+
+
+def test_index_contains_master_context_section(monkeypatch):
+    monkeypatch.setenv("OPENROUTER", "k")
+    client = TestClient(app_module.app)
+    html = client.get("/").text
+    assert 'id="master_context"' in html
+    assert 'id="save-context"' in html
+    assert "Master context" in html
