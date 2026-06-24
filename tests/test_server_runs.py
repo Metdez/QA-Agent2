@@ -122,6 +122,13 @@ def test_events_replays_finished_run(client, stores):
     assert "replayed" in r.text
 
 
+def test_put_context_rejects_oversized_body(client):
+    from qa_agent.server.app import MAX_CONTEXT_BYTES
+    big = "x" * (MAX_CONTEXT_BYTES + 1)
+    r = client.put("/context", json={"context": big})
+    assert r.status_code == 413
+
+
 def test_events_active_run_foreign_org_is_unknown(client, monkeypatch):
     """IDOR guard: a foreign org must not receive the live event stream of another org's run."""
     from qa_agent.server.app import app

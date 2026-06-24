@@ -92,9 +92,11 @@ def test_safe_run_dir_rejects_sibling_prefix_traversal(tmp_path, monkeypatch):
     assert exc.value.status_code == 404
 
 
-# /context GET/PUT (empty state, round-trip, 16 KB 413 guard) are now store-backed and
-# org-scoped; covered by tests/test_server_runs.py::test_context_round_trip under the
-# lifespan-driven fixture. The former file-backed variants were superseded and removed.
+# /context GET/PUT are now store-backed and org-scoped; covered under the lifespan-driven
+# fixture in tests/test_server_runs.py:
+#   - test_context_round_trip  — empty state, GET/PUT happy path
+#   - test_put_context_rejects_oversized_body  — 413 guard
+# The former file-backed variants were superseded and removed.
 
 
 def test_index_contains_master_context_section(monkeypatch):
