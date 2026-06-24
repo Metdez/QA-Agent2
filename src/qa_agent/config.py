@@ -1,3 +1,4 @@
+from functools import lru_cache
 from pathlib import Path
 
 from pydantic import Field
@@ -46,3 +47,19 @@ class Settings(BaseSettings):
     )
     allow_destructive: bool = False
     allow_outbound: bool = False
+
+    supabase_url: str = Field(default="", validation_alias="SUPABASE_URL")
+    supabase_service_role_key: str = Field(default="", validation_alias="SUPABASE_SERVICE_ROLE_KEY")
+    supabase_anon_key: str = Field(default="", validation_alias="SUPABASE_ANON_KEY")
+    supabase_bucket: str = Field(default="qa-artifacts", validation_alias="QA_SUPABASE_BUCKET")
+    max_concurrent_runs: int = Field(default=2, validation_alias="QA_MAX_CONCURRENT_RUNS")
+
+    @property
+    def use_supabase(self) -> bool:
+        return bool(self.supabase_url and self.supabase_service_role_key)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Process-lifetime singleton; avoids re-reading .env on every request."""
+    return Settings()
