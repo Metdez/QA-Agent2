@@ -1,11 +1,27 @@
+import asyncio
+
 import pytest
 from fastapi.testclient import TestClient
+
+import qa_agent.server.app as app_module
 from qa_agent.server.app import app
+from qa_agent.store.local import LocalContextStore, LocalRunStore
+from qa_agent.store.types import RunRecord
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def stores(tmp_path):
+    """Local stores rooted under the test's tmp dir for full isolation."""
+    run_store = LocalRunStore(tmp_path / "runs")
+    ctx_store = LocalContextStore(tmp_path / "ctx")
+    return run_store, ctx_store
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch, stores):
+    # Pin the lifespan-built stores to tmp-rooted local stores so tests never touch real .runs.
     monkeypatch.setenv("OPENROUTER", "k")
+    monkeypatch.setattr(app_module, "build_stores", lambda settings: stores)
     with TestClient(app) as c:   # triggers lifespan startup
         yield c
 
@@ -20,3 +36,87 @@ def test_health_reports_store_backend(client):
 def test_hsts_header_present(client):
     headers = {k.lower() for k in client.get("/health").headers}
     assert "strict-transport-security" in headers
+
+
+def test_context_round_trip(client):
+    assert client.get("/context").json() == {"context": ""}
+    assert client.put("/context", json={"context": "facts"}).json() == {"ok": True}
+    assert client.get("/context").json() == {"context": "facts"}
+
+
+def test_list_runs_empty_ok(client):
+    r = client.get("/runs")
+    assert r.status_code == 200
+    assert r.json() == {"runs": []}
+
+
+def test_list_runs_returns_seeded_run(client, stores):
+    run_store, _ = stores
+    from qa_agent.auth import DEFAULT_ORG_ID
+
+    rec = RunRecord(
+        id="abc123", org_id=DEFAULT_ORG_ID, url="https://example.com/x",
+        brief=None, status="finished", summary="all good",
+        passed=2, total=3, defect_count=1,
+    )
+    asyncio.run(run_store.create_run(rec))
+
+    r = client.get("/runs")
+    assert r.status_code == 200
+    runs = r.json()["runs"]
+    assert len(runs) == 1
+    assert runs[0]["id"] == "abc123"
+    assert runs[0]["url"] == "https://example.com/x"
+    assert runs[0]["status"] == "finished"
+    assert runs[0]["summary"] == "all good"
+    assert runs[0]["passed"] == 2
+    assert runs[0]["total"] == 3
+    assert runs[0]["defect_count"] == 1
+    assert runs[0]["created_at"] is not None
+
+
+def test_run_returns_id_and_events_stream(client, monkeypatch):
+    captured = {}
+
+    async def _fake_run_qa(url, brief, creds, settings, *, run_store, context_store,
+                           org_id, run_id, agent_factory=None, email_account=None):
+        captured["run_id"] = run_id
+        yield {"type": "run_started", "thread_id": run_id, "url": url}
+        yield {"type": "message", "content": "hi"}
+
+    monkeypatch.setattr(app_module, "run_qa", _fake_run_qa)
+
+    r = client.post("/run", json={"url": "https://example.com/x"})
+    assert r.status_code == 200
+    run_id = r.json()["run_id"]
+
+    with client.stream("GET", f"/events/{run_id}") as s:
+        body = "".join(chunk for chunk in s.iter_text())
+    assert "run_started" in body
+    assert run_id in body          # thread_id echoed the unified run_id
+    assert "hi" in body
+    assert captured["run_id"] == run_id   # /run passed the same id into run_qa
+
+
+def test_events_unknown_run_is_error(client):
+    r = client.get("/events/deadbeefdeadbeef")
+    assert r.status_code == 200          # SSE response, error in the body
+    assert "unknown run" in r.text
+
+
+def test_events_replays_finished_run(client, stores):
+    run_store, _ = stores
+    from qa_agent.auth import DEFAULT_ORG_ID
+
+    rec = RunRecord(id="finished1", org_id=DEFAULT_ORG_ID, url="https://example.com/x",
+                    status="finished")
+    asyncio.run(run_store.create_run(rec))
+    asyncio.run(run_store.append_event("finished1", {"type": "run_started", "thread_id": "finished1"}))
+    asyncio.run(run_store.append_event("finished1", {"type": "message", "content": "replayed"}))
+
+    # No live queue for this run -> must replay persisted events from the store.
+    assert "finished1" not in app_module._QUEUES
+    r = client.get("/events/finished1")
+    assert r.status_code == 200
+    assert "run_started" in r.text
+    assert "replayed" in r.text

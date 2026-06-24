@@ -8,26 +8,11 @@ from fastapi.testclient import TestClient
 from qa_agent.config import Settings
 
 
-async def _fake_run_qa(url, brief, creds, settings, agent_factory=None, email_account=None):
-    yield {"type": "run_started", "thread_id": "t1", "url": url}
-    yield {"type": "tool", "name": "navigate", "output": f"navigated to {url} (http 200)", "screenshot": None}
-    yield {"type": "run_finished", "thread_id": "t1"}
-
-
-def test_run_then_stream(monkeypatch):
-    monkeypatch.setenv("OPENROUTER", "k")
-    monkeypatch.setattr(app_module, "run_qa", _fake_run_qa)
-    client = TestClient(app_module.app)
-
-    r = client.post("/run", json={"url": "https://example.com/x"})
-    assert r.status_code == 200
-    run_id = r.json()["run_id"]
-
-    with client.stream("GET", f"/events/{run_id}") as s:
-        body = "".join(chunk for chunk in s.iter_text())
-    assert "run_started" in body
-    assert "navigate" in body
-    assert "run_finished" in body
+# NOTE: /run + read-through /events and the store-backed /context round-trip now require the
+# app lifespan (app.state.dispatcher / run_store / context_store) and run_qa's new
+# store/org/run_id kwargs. Those behaviors are covered by tests/test_server_runs.py, which uses
+# the lifespan-driven `client` fixture with tmp-rooted stores. The former lifespan-free
+# variants here were superseded and removed.
 
 
 def test_index_served(monkeypatch):
@@ -107,38 +92,9 @@ def test_safe_run_dir_rejects_sibling_prefix_traversal(tmp_path, monkeypatch):
     assert exc.value.status_code == 404
 
 
-def _patch_context_file(monkeypatch, tmp_path):
-    monkeypatch.setattr(
-        app_module, "Settings", lambda: Settings(context_file=tmp_path / "ctx.md")
-    )
-
-
-def test_get_context_empty_state_returns_empty_string(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENROUTER", "k")
-    _patch_context_file(monkeypatch, tmp_path)
-    client = TestClient(app_module.app)
-    r = client.get("/context")
-    assert r.status_code == 200
-    assert r.json() == {"context": ""}
-
-
-def test_put_then_get_context_round_trips(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENROUTER", "k")
-    _patch_context_file(monkeypatch, tmp_path)
-    client = TestClient(app_module.app)
-    put = client.put("/context", json={"context": "Enlaye risk platform."})
-    assert put.status_code == 200
-    assert put.json() == {"ok": True}
-    assert client.get("/context").json() == {"context": "Enlaye risk platform."}
-
-
-def test_put_context_rejects_oversized_body(tmp_path, monkeypatch):
-    monkeypatch.setenv("OPENROUTER", "k")
-    _patch_context_file(monkeypatch, tmp_path)
-    client = TestClient(app_module.app)
-    big = "x" * (app_module.MAX_CONTEXT_BYTES + 1)
-    r = client.put("/context", json={"context": big})
-    assert r.status_code == 413
+# /context GET/PUT (empty state, round-trip, 16 KB 413 guard) are now store-backed and
+# org-scoped; covered by tests/test_server_runs.py::test_context_round_trip under the
+# lifespan-driven fixture. The former file-backed variants were superseded and removed.
 
 
 def test_index_contains_master_context_section(monkeypatch):

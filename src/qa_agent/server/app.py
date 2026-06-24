@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
+from qa_agent.auth import current_org
 from qa_agent.config import Settings, get_settings
 from qa_agent.dispatcher import LocalDispatcher
 from qa_agent.inbox import EmailAccount
@@ -18,7 +19,7 @@ from qa_agent.runner import run_qa  # patched in tests
 from qa_agent.report.html import render_html
 from qa_agent.report.schema import QAReport
 from qa_agent.secrets import Credentials
-from qa_agent.context_store import MAX_CONTEXT_BYTES, load_master_context, save_master_context
+from qa_agent.context_store import MAX_CONTEXT_BYTES
 from qa_agent.store.factory import build_stores
 
 _log = logging.getLogger(__name__)
@@ -91,23 +92,32 @@ def index() -> FileResponse:
 
 
 @app.get("/context")
-def get_context() -> dict:
-    """Return the persisted master context. Empty state is {"context": ""}, never a 404."""
-    return {"context": load_master_context(Settings())}
+async def get_context(org: str = Depends(current_org), cs=Depends(get_context_store)) -> dict:
+    """Return the org's persisted master context. Empty state is {"context": ""}, never a 404."""
+    return {"context": await cs.load_context(org)}
 
 
 @app.put("/context")
-def put_context(body: ContextBody) -> dict:
-    """Persist master context. Rejects oversized bodies so it can't bloat every run's prompt."""
+async def put_context(
+    body: ContextBody, org: str = Depends(current_org), cs=Depends(get_context_store)
+) -> dict:
+    """Persist master context for the org. Rejects oversized bodies so it can't bloat every run."""
     if len(body.context.encode("utf-8")) > MAX_CONTEXT_BYTES:
         raise HTTPException(status_code=413, detail=f"context exceeds {MAX_CONTEXT_BYTES} bytes")
-    save_master_context(Settings(), body.context)
+    await cs.save_context(org, body.context)
     return {"ok": True}
 
 
 @app.post("/run")
-async def start_run(req: RunRequest) -> dict:
+async def start_run(
+    req: RunRequest,
+    request: Request,
+    org: str = Depends(current_org),
+    run_store=Depends(get_run_store),
+    context_store=Depends(get_context_store),
+) -> dict:
     settings = Settings()
+    # One id to rule them all: queue key == store key == artifact dir == the returned run_id.
     run_id = uuid.uuid4().hex
     queue: asyncio.Queue = asyncio.Queue()
     _QUEUES[run_id] = queue
@@ -121,7 +131,8 @@ async def start_run(req: RunRequest) -> dict:
     async def _drive() -> None:
         try:
             async for ev in run_qa(
-                req.url, req.brief, creds, settings, email_account=email_account
+                req.url, req.brief, creds, settings, email_account=email_account,
+                run_store=run_store, context_store=context_store, org_id=org, run_id=run_id,
             ):
                 await queue.put(ev)
         except Exception as exc:  # surface failures to the live view
@@ -129,24 +140,52 @@ async def start_run(req: RunRequest) -> dict:
         finally:
             await queue.put({"type": "__done__"})
 
-    asyncio.create_task(_drive())
+    # Fire-and-forget via the dispatcher (honours the concurrency cap); /run still returns
+    # the run_id immediately even if the run is queued behind the cap.
+    await request.app.state.dispatcher.enqueue(_drive())
     return {"run_id": run_id}
 
 
+@app.get("/runs")
+async def list_runs(org: str = Depends(current_org), store=Depends(get_run_store)) -> dict:
+    runs = await store.list_runs(org)
+    return {"runs": [
+        {"id": r.id, "url": r.url, "status": r.status, "summary": r.summary,
+         "passed": r.passed, "total": r.total, "defect_count": r.defect_count,
+         "created_at": r.created_at.isoformat() if r.created_at else None}
+        for r in runs]}
+
+
 @app.get("/events/{run_id}")
-async def events(run_id: str) -> EventSourceResponse:
+async def events(
+    run_id: str, org: str = Depends(current_org), store=Depends(get_run_store)
+) -> EventSourceResponse:
+    # Read-through, OR not AND: the live queue AND events.jsonl both hold every event, so
+    # never replay-then-tail (that double-delivers). Active run -> tail the queue; otherwise
+    # replay the persisted events for a finished run / reconnect.
     queue = _QUEUES.get(run_id)
 
     async def _gen():
-        if queue is None:
+        if queue is not None:
+            # Active run: the queue already buffers all undelivered events for a fresh
+            # connection. Pop it in finally so an early client disconnect can't leak the
+            # queue and orphan the producer.
+            try:
+                while True:
+                    ev = await queue.get()
+                    if ev.get("type") == "__done__":
+                        break
+                    yield {"data": json.dumps(ev)}
+            finally:
+                _QUEUES.pop(run_id, None)
+            return
+        # Finished run or reconnect-after-done: replay persisted events from the store.
+        rec = await store.get_run(org, run_id)
+        if rec is None:
             yield {"data": json.dumps({"type": "error", "message": "unknown run"})}
             return
-        while True:
-            ev = await queue.get()
-            if ev.get("type") == "__done__":
-                break
+        for ev in await store.get_events(org, run_id):
             yield {"data": json.dumps(ev)}
-        _QUEUES.pop(run_id, None)
 
     return EventSourceResponse(_gen())
 
