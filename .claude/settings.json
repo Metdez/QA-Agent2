@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npx --version)",
+      "Bash(claude --version)",
+      "Read(//Applications/Google Chrome.app/**)",
+      "Bash(claude mcp *)",
+      "mcp__chrome-devtools__*"
+    ]
+  }
+}
