@@ -56,10 +56,8 @@ async def _needs_email_code(page) -> bool:
 
 
 def _redact_all(text: str, creds, account) -> str:
-    text = redact(text, creds)
-    if account and account.password:
-        text = text.replace(account.password, "***")
-    return text
+    email_pw = account.password if account and account.password else None
+    return redact(text, creds, email_password=email_pw)
 
 
 def _auth_failure_hint(session) -> str:
