@@ -5,11 +5,14 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Callable
 
 from qa_agent.agent import build_agent
+from qa_agent.auth import DEFAULT_ORG_ID
 from qa_agent.browser.auth_flow import complete_login
 from qa_agent.browser.session import BrowserSession
 from qa_agent.config import Settings
-from qa_agent.context_store import load_master_context
 from qa_agent.inbox import EmailAccount
+from qa_agent.store.base import ContextStore, RunStore
+from qa_agent.store.local import _META, LocalContextStore, LocalRunStore
+from qa_agent.store.types import RunRecord
 from qa_agent.obs import (
     add_run_log_file,
     configure_logging,
@@ -23,6 +26,11 @@ from qa_agent.net_guard import assert_public_url
 from qa_agent.secrets import Credentials
 
 log = get_logger(__name__)
+
+# Artifact suffixes published to the run store after a run. The store's own meta file
+# (run.json) is intentionally absent so we never re-publish it.
+_CONTENT_TYPES = {".png": "image/png", ".json": "application/json",
+                  ".html": "text/html", ".jsonl": "text/plain"}
 
 
 def _normalize_url(url: str) -> str:
@@ -197,6 +205,9 @@ async def run_qa(
     settings: Settings,
     agent_factory: Callable = build_agent,
     email_account: EmailAccount | None = None,
+    run_store: "RunStore | None" = None,
+    context_store: "ContextStore | None" = None,
+    org_id: str = DEFAULT_ORG_ID,
 ) -> AsyncIterator[dict]:
     """Top-level run: start browser, optional login, stream agent events, then clean up.
 
@@ -207,12 +218,24 @@ async def run_qa(
     url = _normalize_url(url)  # ensure https:// scheme; Playwright errors on schemeless input
     configure_logging(settings.log_level, settings.artifacts_dir)
     enable_tracing(settings)  # warns (does not trace) unless LANGSMITH_API_KEY is set
+    # Local fallbacks keep existing callers/tests working without wiring a store. The local
+    # run store roots at artifacts_dir, so its <run_id> dir IS the runner's run_dir — the runner
+    # keeps owning the proven write loop (events.jsonl, report, screenshots); the store only adds
+    # the run record and the publish seam (a no-op-ish copy locally, an upload for Supabase).
+    run_store = run_store or LocalRunStore(settings.artifacts_dir)
+    context_store = context_store or LocalContextStore(settings.artifacts_dir / "_context")
     thread_id = uuid.uuid4().hex
     run_dir = settings.artifacts_dir / thread_id
     run_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        await run_store.create_run(
+            RunRecord(id=thread_id, org_id=org_id, url=url, brief=brief, status="running"))
+    except Exception as exc:  # a persistence hiccup must never abort the run
+        log.warning("run %s: create_run failed: %s", thread_id[:8], exc)
     run_handler = add_run_log_file(run_dir)
     events_path = run_dir / "events.jsonl"
     last_message: str | None = None
+    errored = False
     log.info("run %s starting — url=%s, brief=%s, login=%s, mailbox=%s · logs+evidence in %s",
              thread_id[:8], url, "yes" if brief else "no",
              "yes" if creds else "no", "yes" if email_account else "no", run_dir)
@@ -238,8 +261,8 @@ async def run_qa(
             # Either way the agent should start at the right place, not navigate itself.
             await _reset_to_feature_url(session, url)
         # Read the persisted master context once, eagerly — pins this run's context at start so
-        # a Save mid-run cannot mutate an in-flight run. The saved file is the single source of truth.
-        master_context = load_master_context(settings)
+        # a Save mid-run cannot mutate an in-flight run. The saved context is the single source of truth.
+        master_context = await context_store.load_context(org_id)
         agent = agent_factory(session, settings)
         first = build_input(url, brief, login_status, session.page.url, master_context=master_context)
         async for ev in stream_events(agent, first, thread_id):
@@ -247,12 +270,36 @@ async def run_qa(
                 last_message = ev.get("content")
             yield _emit(ev)
     except Exception as exc:
+        errored = True
         log.warning("run %s error: %s", thread_id[:8], exc)
         yield _emit({"type": "error", "message": str(exc)})
     finally:
         await session.stop()
         _save_report(run_dir, last_message, None)
         _save_html_report(run_dir)
+        # Persist the final run record + publish artifacts to the store (a near no-op locally;
+        # uploads for Supabase). Every step is best-effort — it must never break the run.
+        report_dict = None
+        rj = run_dir / "report.json"
+        if rj.exists():
+            try:
+                report_dict = json.loads(rj.read_text(encoding="utf-8"))
+            except Exception:
+                report_dict = None
+        try:
+            await run_store.finish_run(
+                thread_id, status=("error" if errored else "finished"), report=report_dict)
+        except Exception as exc:
+            log.warning("run %s: finish_run failed: %s", thread_id[:8], exc)
+        for f in sorted(run_dir.iterdir()):
+            # Publish the run's evidence (.png/.json/.html/.jsonl). Skip the run store's own
+            # meta file (run.json) — it lives in run_dir for the local store and is not an artifact.
+            if f.is_file() and f.name != _META and f.suffix in _CONTENT_TYPES:
+                try:
+                    await run_store.save_artifact(
+                        org_id, thread_id, f.name, f.read_bytes(), _CONTENT_TYPES[f.suffix])
+                except Exception as exc:
+                    log.warning("run %s: save_artifact %s failed: %s", thread_id[:8], f.name, exc)
         log.info("run %s finished — evidence in %s", thread_id[:8], run_dir)
         yield _emit({"type": "run_finished", "thread_id": thread_id})
         remove_run_log_file(run_handler)

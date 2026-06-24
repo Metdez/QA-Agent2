@@ -206,9 +206,11 @@ def test_build_input_omits_product_context_when_whitespace_only():
 @pytest.mark.browser
 async def test_run_qa_injects_saved_master_context(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENROUTER", "k")
-    settings = Settings(headless=True, artifacts_dir=tmp_path, context_file=tmp_path / "ctx.md")
-    from qa_agent.context_store import save_master_context
-    save_master_context(settings, "Enlaye risk platform — controllers are the users.")
+    settings = Settings(headless=True, artifacts_dir=tmp_path)
+    from qa_agent.store.local import LocalContextStore
+    from qa_agent.auth import DEFAULT_ORG_ID
+    ctx_store = LocalContextStore(tmp_path / "ctx")
+    await ctx_store.save_context(DEFAULT_ORG_ID, "Enlaye risk platform — controllers are the users.")
 
     captured = {}
 
@@ -221,8 +223,49 @@ async def test_run_qa_injects_saved_master_context(tmp_path, monkeypatch):
     async for ev in run_qa(
         url="https://example.com/x", brief=None, creds=None, settings=settings,
         agent_factory=lambda session, s: _CapturingAgent(),
+        context_store=ctx_store, org_id=DEFAULT_ORG_ID,
     ):
         events.append(ev)
 
     assert "Enlaye risk platform" in captured["first"]
     assert "PRODUCT CONTEXT" in captured["first"]
+
+
+async def test_run_qa_persists_run_and_events_to_store(tmp_path):
+    from qa_agent.config import Settings
+    from qa_agent.store.local import LocalContextStore, LocalRunStore
+    from qa_agent.auth import DEFAULT_ORG_ID
+    import qa_agent.runner as runner
+    import pytest as _pytest
+
+    run_store = LocalRunStore(tmp_path / "runs")
+    ctx_store = LocalContextStore(tmp_path / "ctx")
+    settings = Settings(artifacts_dir=tmp_path, headless=True)
+
+    async def fake_stream(agent, agent_input, thread_id):
+        yield {"type": "message", "content": "hello"}
+
+    class _Sess:
+        def __init__(self):
+            self.page = type("P", (), {"url": "https://example.com/x"})()
+            self.credentials = None
+            self.email_account = None
+        async def start(self): ...
+        async def stop(self): ...
+
+    monkeypatchers = _pytest.MonkeyPatch()
+    monkeypatchers.setattr(runner, "stream_events", fake_stream)
+    monkeypatchers.setattr(runner, "BrowserSession", lambda **k: _Sess())
+    try:
+        events = [e async for e in runner.run_qa(
+            "https://example.com/x", None, None, settings,
+            agent_factory=lambda s, st: object(),
+            run_store=run_store, context_store=ctx_store, org_id=DEFAULT_ORG_ID)]
+    finally:
+        monkeypatchers.undo()
+
+    thread_id = next(e["thread_id"] for e in events if e.get("type") == "run_started")
+    persisted = await run_store.get_events(DEFAULT_ORG_ID, thread_id)
+    assert any(e.get("content") == "hello" for e in persisted)
+    rec = await run_store.get_run(DEFAULT_ORG_ID, thread_id)
+    assert rec is not None and rec.status in ("finished", "error")
