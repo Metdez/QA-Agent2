@@ -19,6 +19,7 @@ from qa_agent.obs import (
 )
 from qa_agent.report.html import render_html
 from qa_agent.report.schema import QAReport
+from qa_agent.net_guard import assert_public_url
 from qa_agent.secrets import Credentials
 
 log = get_logger(__name__)
@@ -30,6 +31,7 @@ def _normalize_url(url: str) -> str:
     url = url.strip()
     if url and not url.startswith(("http://", "https://")):
         url = "https://" + url
+    assert_public_url(url)  # raises BlockedHostError on internal/metadata hosts
     return url
 
 
