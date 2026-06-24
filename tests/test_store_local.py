@@ -1,0 +1,63 @@
+import pytest
+
+from qa_agent.store import RunRecord, RunStore
+from qa_agent.store.local import LocalRunStore
+
+ORG = "00000000-0000-0000-0000-000000000001"
+
+
+@pytest.fixture
+def store(tmp_path):
+    return LocalRunStore(tmp_path)
+
+
+async def test_create_get_run_round_trips(store):
+    assert isinstance(store, RunStore)
+    await store.create_run(RunRecord(id="abc", org_id=ORG, url="https://x.test", status="running"))
+    rec = await store.get_run(ORG, "abc")
+    assert rec is not None and rec.url == "https://x.test" and rec.status == "running"
+    assert rec.created_at is not None
+
+
+async def test_get_run_wrong_org_returns_none(store):
+    await store.create_run(RunRecord(id="abc", org_id=ORG, url="https://x.test"))
+    assert await store.get_run("other-org", "abc") is None
+
+
+async def test_finish_run_sets_status_and_report(store):
+    await store.create_run(RunRecord(id="abc", org_id=ORG, url="https://x.test"))
+    await store.finish_run("abc", status="finished",
+                           report={"summary": "ok", "passed": 1, "total": 1, "defects": []})
+    rec = await store.get_run(ORG, "abc")
+    assert rec.status == "finished" and rec.summary == "ok"
+    assert rec.passed == 1 and rec.total == 1 and rec.defect_count == 0
+    assert rec.finished_at is not None
+
+
+async def test_list_runs_newest_first(store):
+    await store.create_run(RunRecord(id="a", org_id=ORG, url="https://1.test"))
+    await store.create_run(RunRecord(id="b", org_id=ORG, url="https://2.test"))
+    runs = await store.list_runs(ORG)
+    assert [r.id for r in runs] == ["b", "a"]
+
+
+async def test_append_and_get_events(store):
+    await store.create_run(RunRecord(id="abc", org_id=ORG, url="https://x.test"))
+    await store.append_event("abc", {"type": "message", "content": "hi"})
+    await store.append_event("abc", {"type": "tool", "name": "snapshot"})
+    evs = await store.get_events(ORG, "abc")
+    assert len(evs) == 2 and evs[0]["content"] == "hi"
+
+
+async def test_save_and_read_artifact(store):
+    await store.create_run(RunRecord(id="abc", org_id=ORG, url="https://x.test"))
+    await store.save_artifact(ORG, "abc", "step-001.png", b"\x89PNG", "image/png")
+    assert await store.artifact_bytes(ORG, "abc", "step-001.png") == b"\x89PNG"
+
+
+async def test_sweep_orphans_marks_running_as_error(store):
+    await store.create_run(RunRecord(id="a", org_id=ORG, url="https://1.test", status="running"))
+    await store.create_run(RunRecord(id="b", org_id=ORG, url="https://2.test", status="finished"))
+    n = await store.sweep_orphans()
+    assert n == 1
+    assert (await store.get_run(ORG, "a")).status == "error"

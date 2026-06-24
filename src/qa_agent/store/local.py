@@ -1,0 +1,119 @@
+import json
+import os
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from qa_agent.store.types import RunRecord
+
+_META = "run.json"
+_EVENTS = "events.jsonl"
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class LocalRunStore:
+    """Filesystem-backed run store. One directory per run under `root/<run_id>/`."""
+
+    def __init__(self, root: Path):
+        self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def _dir(self, run_id: str) -> Path:
+        return self.root / run_id
+
+    def _write_meta(self, rec: RunRecord) -> None:
+        d = self._dir(rec.id)
+        d.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "id": rec.id, "org_id": rec.org_id, "url": rec.url, "brief": rec.brief,
+            "status": rec.status, "summary": rec.summary, "passed": rec.passed,
+            "total": rec.total, "defect_count": rec.defect_count, "report": rec.report,
+            "created_at": rec.created_at.isoformat() if rec.created_at else None,
+            "finished_at": rec.finished_at.isoformat() if rec.finished_at else None,
+        }
+        fd, tmp = tempfile.mkstemp(dir=str(d), suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh)
+        os.replace(tmp, d / _META)
+
+    def _read_meta(self, run_id: str) -> RunRecord | None:
+        f = self._dir(run_id) / _META
+        if not f.exists():
+            return None
+        d = json.loads(f.read_text(encoding="utf-8"))
+        return RunRecord(
+            id=d["id"], org_id=d["org_id"], url=d["url"], brief=d.get("brief"),
+            status=d["status"], summary=d.get("summary"), passed=d.get("passed"),
+            total=d.get("total"), defect_count=d.get("defect_count"), report=d.get("report"),
+            created_at=datetime.fromisoformat(d["created_at"]) if d.get("created_at") else None,
+            finished_at=datetime.fromisoformat(d["finished_at"]) if d.get("finished_at") else None,
+        )
+
+    async def create_run(self, rec: RunRecord) -> None:
+        if rec.created_at is None:
+            rec.created_at = _now()
+        self._write_meta(rec)
+
+    async def finish_run(self, run_id: str, *, status: str, report: dict | None) -> None:
+        rec = self._read_meta(run_id)
+        if rec is None:
+            return
+        rec.status = status
+        rec.finished_at = _now()
+        if report is not None:
+            rec.report = report
+            rec.summary = report.get("summary")
+            rec.passed = report.get("passed")
+            rec.total = report.get("total")
+            rec.defect_count = len(report.get("defects", []) or [])
+        self._write_meta(rec)
+
+    async def get_run(self, org_id: str, run_id: str) -> RunRecord | None:
+        rec = self._read_meta(run_id)
+        return rec if rec and rec.org_id == org_id else None
+
+    async def list_runs(self, org_id: str, limit: int = 50) -> list[RunRecord]:
+        recs = [self._read_meta(p.name) for p in self.root.iterdir() if p.is_dir()]
+        recs = [r for r in recs if r and r.org_id == org_id]
+        recs.sort(key=lambda r: r.created_at or _now(), reverse=True)
+        return recs[:limit]
+
+    async def sweep_orphans(self) -> int:
+        n = 0
+        for p in self.root.iterdir():
+            if not p.is_dir():
+                continue
+            rec = self._read_meta(p.name)
+            if rec and rec.status == "running":
+                await self.finish_run(rec.id, status="error", report=None)
+                n += 1
+        return n
+
+    async def append_event(self, run_id: str, event: dict) -> None:
+        d = self._dir(run_id)
+        d.mkdir(parents=True, exist_ok=True)
+        with (d / _EVENTS).open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(event, default=str) + "\n")
+
+    async def get_events(self, org_id: str, run_id: str) -> list[dict]:
+        if await self.get_run(org_id, run_id) is None:
+            return []
+        f = self._dir(run_id) / _EVENTS
+        if not f.exists():
+            return []
+        return [json.loads(line) for line in f.read_text(encoding="utf-8").splitlines() if line]
+
+    async def save_artifact(self, org_id: str, run_id: str, name: str,
+                            data: bytes, content_type: str) -> None:
+        d = self._dir(run_id)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / name).write_bytes(data)
+
+    async def artifact_bytes(self, org_id: str, run_id: str, name: str) -> bytes | None:
+        if await self.get_run(org_id, run_id) is None:
+            return None
+        f = self._dir(run_id) / name
+        return f.read_bytes() if f.exists() else None
