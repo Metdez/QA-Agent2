@@ -259,9 +259,9 @@
           es.close();
           goBtn.disabled = false;
           statusBar.textContent = 'Run ' + run_id.slice(0, 8) + ' finished.';
-          // Report routes are keyed by the run-DIR name, which the runner emits as thread_id
-          // (NOT the SSE run_id from /run — they are different uuids).
-          const tid = ev.thread_id;
+          // Report routes are keyed by the run id. The runner now reuses the /run run_id as its
+          // thread_id, so ev.thread_id === run_id; prefer run_id and fall back to thread_id.
+          const tid = run_id || ev.thread_id;
           if (tid) {
             document.getElementById('report-links').innerHTML =
               '<a href="/report/' + tid + '" target="_blank" ' +
