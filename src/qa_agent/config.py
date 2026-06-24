@@ -54,6 +54,11 @@ class Settings(BaseSettings):
     supabase_bucket: str = Field(default="qa-artifacts", validation_alias="QA_SUPABASE_BUCKET")
     max_concurrent_runs: int = Field(default=2, validation_alias="QA_MAX_CONCURRENT_RUNS")
 
+    use_steel: bool = Field(default=False, validation_alias="QA_USE_STEEL")
+    steel_api_key: str = Field(default="", validation_alias="STEEL_API")
+    steel_api_base: str = Field(default="", validation_alias="STEEL_API_BASE")
+    steel_connect_timeout_s: float = Field(default=10.0, validation_alias="STEEL_CONNECT_TIMEOUT_S")
+
     @property
     def use_supabase(self) -> bool:
         return bool(self.supabase_url and self.supabase_service_role_key)
