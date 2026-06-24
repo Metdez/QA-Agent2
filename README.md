@@ -163,7 +163,7 @@ flowchart LR
 
 ```bash
 # 1. Clone and install
-git clone https://github.com/yourname/qa-agent.git
+git clone https://github.com/Enlaye/Zack-QA-Agent.git
 cd qa-agent
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
