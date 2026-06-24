@@ -6,6 +6,8 @@ from qa_agent.obs import get_logger
 
 log = get_logger(__name__)
 
+MAX_CONTEXT_BYTES = 16 * 1024  # cap on persisted/injected product context; prevents per-call token bloat
+
 
 def load_master_context(settings: Settings) -> str:
     """Read the persisted master context. Returns "" if the file is absent OR unreadable.
@@ -20,12 +22,20 @@ def load_master_context(settings: Settings) -> str:
     """
     path = settings.context_file
     try:
-        return path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return ""
     except Exception as exc:  # unreadable / wrong type must not break a run
         log.warning("could not read master context at %s: %s", path, exc)
         return ""
+    encoded = text.encode("utf-8")
+    if len(encoded) > MAX_CONTEXT_BYTES:
+        log.warning(
+            "master context at %s is %d bytes, over the %d cap — truncating for this run",
+            path, len(encoded), MAX_CONTEXT_BYTES,
+        )
+        text = encoded[:MAX_CONTEXT_BYTES].decode("utf-8", errors="ignore")
+    return text
 
 
 def save_master_context(settings: Settings, text: str) -> None:

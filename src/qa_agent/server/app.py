@@ -15,7 +15,7 @@ from qa_agent.runner import run_qa  # patched in tests
 from qa_agent.report.html import render_html
 from qa_agent.report.schema import QAReport
 from qa_agent.secrets import Credentials
-from qa_agent.context_store import load_master_context, save_master_context
+from qa_agent.context_store import MAX_CONTEXT_BYTES, load_master_context, save_master_context
 
 app = FastAPI(title="QA Tester Agent")
 
@@ -24,9 +24,6 @@ app.mount("/static", StaticFiles(directory=str(_STATIC)), name="static")
 
 # run_id -> asyncio.Queue of event dicts
 _QUEUES: dict[str, asyncio.Queue] = {}
-
-MAX_CONTEXT_BYTES = 16 * 1024  # cap injected-into-every-call product context; prevents token bloat
-
 
 class ContextBody(BaseModel):
     context: str

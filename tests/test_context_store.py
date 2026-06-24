@@ -27,3 +27,12 @@ def test_load_returns_empty_and_does_not_raise_on_unreadable(tmp_path):
     p = tmp_path / "ctx.md"
     p.mkdir()
     assert load_master_context(Settings(context_file=p)) == ""
+
+
+def test_load_truncates_oversized_file_to_cap(tmp_path):
+    from qa_agent.context_store import MAX_CONTEXT_BYTES
+    s = Settings(context_file=tmp_path / "ctx.md")
+    # write a file larger than the cap directly (bypassing save's own enforcement path)
+    (tmp_path / "ctx.md").write_text("x" * (MAX_CONTEXT_BYTES + 500), encoding="utf-8")
+    loaded = load_master_context(s)
+    assert len(loaded.encode("utf-8")) <= MAX_CONTEXT_BYTES
