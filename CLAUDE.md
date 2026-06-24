@@ -51,7 +51,7 @@ POST /run  →  asyncio.create_task(run_qa())  →  GET /events/{run_id} (SSE st
 
 1. `server/app.py` accepts a `RunRequest` (url, brief, optional creds) and spawns `run_qa()` as a background task. Events queue to SSE.
 2. `runner.py:run_qa()` orchestrates the full lifecycle: opens `BrowserSession`, runs deterministic pre-login, builds the agent, streams events, and persists all artifacts.
-3. `agent.py:build_agent()` assembles the DeepAgents graph with `build_model()` (OpenRouter via LangChain's `ChatOpenAI`), 9 browser tools, `ImageTrimMiddleware`, and an `InMemorySaver` checkpointer.
+3. `agent.py:build_agent()` assembles the DeepAgents graph with `build_model()` (OpenRouter via LangChain's `ChatOpenAI`), 11 browser tools, `ImageTrimMiddleware`, and an `InMemorySaver` checkpointer.
 4. The agent loops: `snapshot → plan → act → verify` until all flows have verdicts, then emits a structured `QAReport`.
 
 ### Key modules
@@ -62,7 +62,7 @@ POST /run  →  asyncio.create_task(run_qa())  →  GET /events/{run_id} (SSE st
 | `runner.py` | `run_qa()` — top-level orchestrator; artifact persistence |
 | `agent.py` | `build_agent()` — assembles DeepAgents graph |
 | `browser/session.py` | `BrowserSession` — Playwright lifecycle, screenshot, `build_snapshot()` |
-| `browser/tools.py` | 9 LangChain tools: `snapshot`, `click`, `type_text`, `read_text`, `navigate`, `login`, `screenshot`, `get_console_errors`, `get_failed_requests` |
+| `browser/tools.py` | 11 LangChain tools: `snapshot`, `click`, `type_text`, `read_text`, `press_key`, `dismiss_overlay`, `navigate`, `login`, `screenshot`, `get_console_errors`, `get_failed_requests` |
 | `browser/auth_flow.py` | `complete_login()` — deterministic credential submit + email-2FA state machine |
 | `browser/browser_email.py` | Opens a throwaway webmail tab to fetch 2FA codes |
 | `browser/middleware.py` | `ImageTrimMiddleware` — keeps only the last N screenshots in model context |

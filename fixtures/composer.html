@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Chat Composer</title></head>
+<body>
+  <h1>Chat Composer</h1>
+  <!-- Bare contenteditable: no role. The role engine does NOT surface this as a textbox. -->
+  <div id="composer" contenteditable aria-label="Message Enlaye"></div>
+  <!-- Contenteditable that ALSO declares role=textbox: must be enumerated exactly once. -->
+  <div id="roled" contenteditable role="textbox" aria-label="Roled composer"></div>
+  <button id="send">Send</button>
+</body>
+</html>

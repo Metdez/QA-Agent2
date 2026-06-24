@@ -1,4 +1,24 @@
-from qa_agent.report.schema import Defect, QAReport, Severity, Status, Step, TestCase
+from qa_agent.report.schema import BlockedReason, Defect, QAReport, Severity, Status, Step, TestCase
+
+
+def test_blocked_reason_round_trips():
+    """A Blocked step attributed to a harness limitation must serialize and carry no defect."""
+    tc = TestCase(
+        flow="Project Chat submit",
+        steps=[Step(action="look for chat input after opening file picker",
+                    expected="composer reachable", actual="overlay masked the page", status=Status.BLOCKED)],
+        status=Status.BLOCKED,
+        blocked_reason=BlockedReason.HARNESS_LIMITATION,
+        evidence=["step-005.png"],
+    )
+    again = TestCase.model_validate_json(tc.model_dump_json())
+    assert again.blocked_reason == BlockedReason.HARNESS_LIMITATION
+    assert again.severity is None  # blocked-by-harness is a coverage gap, not a severity-bearing defect
+
+
+def test_blocked_reason_defaults_none():
+    tc = TestCase(flow="x", status=Status.PASS)
+    assert tc.blocked_reason is None
 
 
 def test_report_round_trips():

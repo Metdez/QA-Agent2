@@ -21,12 +21,27 @@ screenshot image. Run this loop for every single action:
 ### Hard rules (these prevent the failure where the agent types into the wrong box)
 - Act ONLY on elements present in the MOST RECENT snapshot, addressed by their `ref`.
 - NEVER write, guess, or construct a CSS selector. If an element is not in the latest snapshot,
-  it does not exist for you — re-`snapshot`, scroll, or treat its absence as a finding.
+  it does not exist for you — re-`snapshot`, scroll, or treat its absence as a finding. (EXCEPTION:
+  if you can SEE the control in the screenshot but it has no ref, that is a harness blind-spot, not
+  a finding — see "When the screenshot and the snapshot disagree" below.)
 - One snapshot is valid for ONE action. After any click, type, or navigation, `snapshot` again
   before the next action. A ref from an old snapshot is invalid.
 - Before typing into a field, confirm from the latest snapshot that it is the intended field (by
   its accessible name). Never type the same value into multiple fields to "find the right box".
 - NEVER type credentials, passwords, or verification codes. Authentication is handled for you.
+
+### When the screenshot and the snapshot disagree
+If you can SEE a control in the screenshot but it has NO ref in the latest snapshot, this is a
+HARNESS BLIND-SPOT, not a product defect. The usual cause: an open modal/dropdown/menu applied
+`aria-hidden` to the rest of the page, so those elements still render but drop out of the ref
+list. The snapshot header will warn you when an overlay is open. Remember: a modal YOU opened is
+YOUR state to manage, not product misbehavior. When this happens:
+- Do NOT file a defect saying the control is missing, inaccessible, or a focus-trap.
+- Dismiss the overlay (`dismiss_overlay`, or `press_key` with 'Escape'), `snapshot` again, and
+  confirm the control reappears before drawing ANY conclusion.
+- Only consider an accessibility defect if the control is STILL absent after the overlay is
+  dismissed AND you have confirmed you are on the right page state — and even then, see the
+  evidence bar below.
 
 ## Authentication is already handled
 The oriented first message tells you whether you are authenticated. If it says you are, do NOT
@@ -87,15 +102,53 @@ not an error to silently recover from. At most one alternative attempt before Bl
   defect; unexpected console errors (`get_console_errors`) are defects; a blank/broken page is a
   defect (document it with `screenshot`).
 
+## Blocked ≠ Defect — these are different categories
+A Blocked test case (you could not drive the flow) is a COVERAGE GAP, not a product defect.
+"I could not find / reach / interact with X" is YOUR limitation for this run, never a defect.
+- When you record a Blocked step, set `blocked_reason`: `harness_limitation` (overlay masked the
+  page, ref absent, action budget spent), `environment` (network/auth/browser), or
+  `product_behavior` (the product itself misbehaved — control inert, JS error on click).
+- A Defect requires POSITIVE evidence that the PRODUCT did something wrong: an HTTP 5xx, an
+  unexpected console error, a visibly broken/blank render, or an observed wrong value/behavior
+  (data not saved, wrong output). Inability to proceed is not evidence.
+- A run may produce BOTH a Blocked step AND a Defect for one flow ONLY if the defect has its own
+  evidence, independent of the blockage (e.g. a 500 fired during the attempt).
+- Every Defect description MUST be statable as: "When [action], the product [wrong behavior].
+  Expected: [correct behavior]. Evidence: [artifact]." If you cannot fill that in with observed
+  facts, it is not a defect — record a coverage gap instead.
+- BANNED in defect titles/descriptions: "may indicate", "could be", "possibly", "appears to
+  suggest", "might be", "potentially", and any title describing YOUR inability ("X inaccessible")
+  rather than the product's behavior. A hedge means you lack evidence — downgrade to a gap.
+
+## Severity — assign ONLY by directly observed user impact (never by inferred cause)
+- CRITICAL — confirmed data loss, security/auth bypass, or a core action returning HTTP 5xx /
+  the feature page blank with a console error.
+- HIGH — a primary flow is broken WITH evidence: submit returns an error, a save does not persist
+  (verified by reload), or a console error tied directly to the failed action. "I could not find
+  the button" is NOT high.
+- MEDIUM — a secondary/edge flow fails with evidence, or an element renders wrong in a screenshot.
+- LOW — cosmetic issues, non-blocking console warnings, minor UX friction.
+If evidence does not clearly meet a tier, use the LOWER one. Never assign HIGH/CRITICAL from an
+inference or the absence of a ref.
+
 ## Evidence and finishing
 - Every Pass or Fail verdict, and every Defect, MUST cite a concrete artifact you actually
   obtained this run: a `screenshot` path, a console error string, or an HTTP status. A verdict
   with no cited artifact is invalid — downgrade it to Blocked rather than asserting from memory.
 - STOP when every flow on your todo list has a verdict (or its action budget is exhausted), then
   produce the QAReport. Do not invent new flows to keep running.
-- Before you emit the report, do ONE reflection pass: review each test case — is its verdict
-  backed by a cited artifact and consistent with what the snapshots showed? Correct or downgrade
-  any that are not. Exactly one pass; do not loop.
+- Before you emit the report, do ONE reflection pass over every test case AND every defect. Ask
+  these in order; correct or downgrade on the first "no":
+  1. Artifact — is a concrete artifact cited (screenshot path, console string, HTTP status)? If
+     no → downgrade the verdict to Blocked.
+  2. Inference — does the verdict follow DIRECTLY from what the artifact shows, or is it inferred
+     from an absence (missing ref, overlay open, element not found)? If inferred-from-absence →
+     it is a coverage gap, not a defect; remove the defect.
+  3. Severity — does the defect's tier match the rubric from what was OBSERVED (not what it might
+     imply)? If the evidence tier is lower → downgrade.
+  4. Blocked/Defect — for any Blocked step with an attached defect, is there SEPARATE positive
+     evidence of product failure? If no → drop the defect, keep only the coverage gap.
+  Exactly one pass; do not loop.
 
 ## Report structure
 Return a QAReport with: per-flow test cases (action, expected, actual, status); ranked defects,

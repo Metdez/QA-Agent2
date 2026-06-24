@@ -9,6 +9,15 @@ _INTERACTIVE_ROLES = (
 )
 _MAX_ELEMENTS = 80
 _NAME_MAXLEN = 80
+# An open modal/dropdown/menu sets aria-hidden (or inert) on the rest of the page, so
+# get_by_role drops the masked elements from the snapshot — they stay visible on screen
+# but vanish from the ref list. We detect that an overlay is open (best-effort) so the
+# snapshot tool can warn the agent, rather than letting it read the masked page as broken.
+_OVERLAY_SELECTOR = (
+    '[role="dialog"], [role="alertdialog"], [aria-modal="true"], '
+    '[data-radix-popper-content-wrapper], [role="menu"][data-state="open"], '
+    '[role="listbox"]'
+)
 # Approximate accessible-name algorithm (no clean Locator API exists — see spec risk #1).
 _ACCNAME_JS = """el => {
   const lb = el.getAttribute('aria-labelledby');
@@ -37,6 +46,7 @@ class BrowserSession:
         self._shot_count = 0
         self.element_refs: dict = {}   # ref -> Playwright Locator, valid for one snapshot generation
         self._snapshot_gen = 0
+        self.overlay_open = False   # set by build_snapshot: an open modal/overlay is masking the page
 
     async def start(self) -> None:
         self._pw = await async_playwright().start()
@@ -69,6 +79,18 @@ class BrowserSession:
         self.element_refs = {}
         rows: list[dict] = []
         idx = 0
+        # Best-effort: is a modal/overlay open and masking the page? Detection only — we do
+        # NOT scope enumeration to it, because the a11y tree already excludes the masked
+        # (aria-hidden) siblings. Scoping would wrongly hide the page for a NON-modal menu.
+        self.overlay_open = False
+        try:
+            overlays = self.page.locator(_OVERLAY_SELECTOR)
+            for i in range(await overlays.count()):
+                if await overlays.nth(i).is_visible():
+                    self.overlay_open = True
+                    break
+        except Exception:
+            pass
         for role in _INTERACTIVE_ROLES:
             loc = self.page.get_by_role(role)
             try:
@@ -89,6 +111,32 @@ class BrowserSession:
                 idx += 1
                 if idx >= _MAX_ELEMENTS:
                     return rows
+        # Second pass: contenteditable composers (e.g. chat inputs) — Playwright's role
+        # engine does not surface a bare contenteditable as a textbox, so the role loop
+        # above misses them. Skip any that already carry an explicit interactive role
+        # (already captured above). Reported as "textbox" so the agent treats them as typeable.
+        ce = self.page.locator("[contenteditable]:not([contenteditable='false'])")
+        try:
+            count = await ce.count()
+        except Exception:
+            count = 0
+        for i in range(count):
+            el = ce.nth(i)
+            try:
+                if not await el.is_visible():
+                    continue
+                explicit_role = (await el.get_attribute("role") or "").strip().lower()
+                if explicit_role in _INTERACTIVE_ROLES:
+                    continue
+                name = await el.evaluate(_ACCNAME_JS)
+            except Exception:
+                continue
+            ref = f"s{gen}-e{idx}"
+            self.element_refs[ref] = el
+            rows.append({"ref": ref, "role": "textbox", "name": (name or "")[:_NAME_MAXLEN]})
+            idx += 1
+            if idx >= _MAX_ELEMENTS:
+                return rows
         return rows
 
     def resolve_ref(self, ref: str):

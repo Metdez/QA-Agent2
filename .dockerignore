@@ -1,0 +1,11 @@
+.git
+.runs
+data
+.venv
+__pycache__
+*.pyc
+.env
+*.local
+logins.md
+tests
+scripts
