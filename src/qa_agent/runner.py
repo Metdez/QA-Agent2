@@ -295,6 +295,12 @@ async def run_qa(
                 thread_id, status=("error" if errored else "finished"), report=report_dict)
         except Exception as exc:
             log.warning("run %s: finish_run failed: %s", thread_id[:8], exc)
+        log.info("run %s finished — evidence in %s", thread_id[:8], run_dir)
+        # Emit run_finished BEFORE publishing so the uploaded events.jsonl includes it. The local
+        # store reads the live on-disk file (always current), but the Supabase store serves the
+        # snapshot uploaded below — so the terminal event must be written before that upload, or
+        # a replayed stream is missing run_finished and the UI never reveals the report links.
+        yield _emit({"type": "run_finished", "thread_id": thread_id})
         for f in sorted(run_dir.iterdir()):
             # Publish the run's evidence (.png/.json/.html/.jsonl). Skip the run store's own
             # meta file (run.json) — it lives in run_dir for the local store and is not an artifact.
@@ -304,6 +310,4 @@ async def run_qa(
                         org_id, thread_id, f.name, f.read_bytes(), _CONTENT_TYPES[f.suffix])
                 except Exception as exc:
                     log.warning("run %s: save_artifact %s failed: %s", thread_id[:8], f.name, exc)
-        log.info("run %s finished — evidence in %s", thread_id[:8], run_dir)
-        yield _emit({"type": "run_finished", "thread_id": thread_id})
         remove_run_log_file(run_handler)

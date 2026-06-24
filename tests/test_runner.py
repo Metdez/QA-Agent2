@@ -273,3 +273,52 @@ async def test_run_qa_persists_run_and_events_to_store(tmp_path):
     assert any(e.get("content") == "hello" for e in persisted)
     rec = await run_store.get_run(DEFAULT_ORG_ID, thread_id)
     assert rec is not None and rec.status in ("finished", "error")
+
+
+async def test_published_events_jsonl_includes_run_finished(tmp_path):
+    """The events.jsonl uploaded to the store must contain the terminal run_finished event.
+    The Supabase store serves that uploaded snapshot (not the live file), so if run_finished is
+    emitted AFTER the upload, a replayed stream is truncated and the UI never reveals report links.
+    Store-agnostic: a spy captures exactly the bytes handed to save_artifact."""
+    from qa_agent.config import Settings
+    from qa_agent.store.local import LocalContextStore
+    from qa_agent.auth import DEFAULT_ORG_ID
+    import qa_agent.runner as runner
+    import pytest as _pytest
+
+    captured: dict[str, bytes] = {}
+
+    class SpyRunStore:
+        async def create_run(self, rec): ...
+        async def finish_run(self, run_id, *, status, report): ...
+        async def save_artifact(self, org_id, run_id, name, data, content_type):
+            captured[name] = data
+
+    ctx_store = LocalContextStore(tmp_path / "ctx")
+    settings = Settings(artifacts_dir=tmp_path, headless=True)
+
+    async def fake_stream(agent, agent_input, thread_id):
+        yield {"type": "message", "content": "hello"}
+
+    class _Sess:
+        def __init__(self):
+            self.page = type("P", (), {"url": "https://example.com/x"})()
+            self.credentials = None
+            self.email_account = None
+        async def start(self): ...
+        async def stop(self): ...
+
+    mp = _pytest.MonkeyPatch()
+    mp.setattr(runner, "stream_events", fake_stream)
+    mp.setattr(runner, "BrowserSession", lambda **k: _Sess())
+    try:
+        async for _ in runner.run_qa(
+            "https://example.com/x", None, None, settings,
+            agent_factory=lambda s, st: object(),
+            run_store=SpyRunStore(), context_store=ctx_store, org_id=DEFAULT_ORG_ID):
+            pass
+    finally:
+        mp.undo()
+
+    assert "events.jsonl" in captured
+    assert b"run_finished" in captured["events.jsonl"]
