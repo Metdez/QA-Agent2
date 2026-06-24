@@ -1,23 +1,57 @@
 import asyncio
 import json
+import logging
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
-from qa_agent.config import Settings
+from qa_agent.config import Settings, get_settings
+from qa_agent.dispatcher import LocalDispatcher
 from qa_agent.inbox import EmailAccount
 from qa_agent.runner import run_qa  # patched in tests
 from qa_agent.report.html import render_html
 from qa_agent.report.schema import QAReport
 from qa_agent.secrets import Credentials
 from qa_agent.context_store import MAX_CONTEXT_BYTES, load_master_context, save_master_context
+from qa_agent.store.factory import build_stores
 
-app = FastAPI(title="QA Tester Agent")
+_log = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()
+    run_store, ctx_store = build_stores(settings)
+    app.state.run_store = run_store
+    app.state.context_store = ctx_store
+    app.state.dispatcher = LocalDispatcher(max_concurrent=settings.max_concurrent_runs)
+    app.state.store_kind = "supabase" if settings.use_supabase else "local"
+    n = await run_store.sweep_orphans()
+    if n:
+        _log.info("swept %d orphaned runs", n)
+    yield
+
+
+app = FastAPI(title="QA Tester Agent", lifespan=lifespan)
+
+
+def get_run_store(request: Request):
+    return request.app.state.run_store
+
+
+def get_context_store(request: Request):
+    return request.app.state.context_store
+
+
+@app.get("/health")
+def health(request: Request) -> dict:
+    return {"status": "ok", "store": request.app.state.store_kind}
 
 _STATIC = Path(__file__).resolve().parent / "static"
 app.mount("/static", StaticFiles(directory=str(_STATIC)), name="static")
