@@ -208,6 +208,7 @@ async def run_qa(
     run_store: "RunStore | None" = None,
     context_store: "ContextStore | None" = None,
     org_id: str = DEFAULT_ORG_ID,
+    run_id: str | None = None,
 ) -> AsyncIterator[dict]:
     """Top-level run: start browser, optional login, stream agent events, then clean up.
 
@@ -224,7 +225,9 @@ async def run_qa(
     # the run record and the publish seam (a no-op-ish copy locally, an upload for Supabase).
     run_store = run_store or LocalRunStore(settings.artifacts_dir)
     context_store = context_store or LocalContextStore(settings.artifacts_dir / "_context")
-    thread_id = uuid.uuid4().hex
+    # Unify the id: when the server mints a run_id (queue key == store key == returned id),
+    # reuse it as the thread_id/artifact-dir name so every surface points at the same run.
+    thread_id = run_id or uuid.uuid4().hex
     run_dir = settings.artifacts_dir / thread_id
     run_dir.mkdir(parents=True, exist_ok=True)
     try:
