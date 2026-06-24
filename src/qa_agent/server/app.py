@@ -70,8 +70,8 @@ def health(request: Request) -> dict:
 _STATIC = Path(__file__).resolve().parent / "static"
 app.mount("/static", StaticFiles(directory=str(_STATIC)), name="static")
 
-# run_id -> asyncio.Queue of event dicts
-_QUEUES: dict[str, asyncio.Queue] = {}
+# run_id -> (owning_org, asyncio.Queue) — org stored so /events can reject foreign callers
+_QUEUES: dict[str, tuple[str, asyncio.Queue]] = {}
 
 class ContextBody(BaseModel):
     context: str
@@ -120,7 +120,7 @@ async def start_run(
     # One id to rule them all: queue key == store key == artifact dir == the returned run_id.
     run_id = uuid.uuid4().hex
     queue: asyncio.Queue = asyncio.Queue()
-    _QUEUES[run_id] = queue
+    _QUEUES[run_id] = (org, queue)
     creds = Credentials(req.username, req.password) if req.username and req.password else None
     email_account = (
         EmailAccount(req.email_address, req.email_password, settings.imap_host, settings.imap_port)
@@ -163,10 +163,17 @@ async def events(
     # Read-through, OR not AND: the live queue AND events.jsonl both hold every event, so
     # never replay-then-tail (that double-delivers). Active run -> tail the queue; otherwise
     # replay the persisted events for a finished run / reconnect.
-    queue = _QUEUES.get(run_id)
+    entry = _QUEUES.get(run_id)
 
     async def _gen():
-        if queue is not None:
+        if entry is not None:
+            q_org, queue = entry
+            # IDOR guard: an active run belonging to another org is indistinguishable from
+            # "unknown" to the caller. (No-op today with a single default org; correct when
+            # JWT auth lands and orgs are distinct.)
+            if q_org != org:
+                yield {"data": json.dumps({"type": "error", "message": "unknown run"})}
+                return
             # Active run: the queue already buffers all undelivered events for a fresh
             # connection. Pop it in finally so an early client disconnect can't leak the
             # queue and orphan the producer.

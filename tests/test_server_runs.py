@@ -120,3 +120,35 @@ def test_events_replays_finished_run(client, stores):
     assert r.status_code == 200
     assert "run_started" in r.text
     assert "replayed" in r.text
+
+
+def test_events_active_run_foreign_org_is_unknown(client, monkeypatch):
+    """IDOR guard: a foreign org must not receive the live event stream of another org's run."""
+    from qa_agent.server.app import app
+    from qa_agent.auth import current_org
+
+    captured = {}
+
+    async def _fake_run_qa(url, brief, creds, settings, *, run_store, context_store,
+                           org_id, run_id, agent_factory=None, email_account=None):
+        captured["run_id"] = run_id
+        yield {"type": "run_started", "thread_id": run_id, "url": url}
+        # Keep the run "active" long enough for the foreign-org request to hit the live queue.
+        await asyncio.sleep(0.3)
+        yield {"type": "run_finished", "thread_id": run_id}
+
+    monkeypatch.setattr(app_module, "run_qa", _fake_run_qa)
+
+    r = client.post("/run", json={"url": "https://example.com"})
+    assert r.status_code == 200
+    rid = r.json()["run_id"]
+
+    # A DIFFERENT org now asks for the live stream.
+    app.dependency_overrides[current_org] = lambda: "99999999-9999-9999-9999-999999999999"
+    try:
+        with client.stream("GET", f"/events/{rid}") as resp:
+            body = "".join(chunk for chunk in resp.iter_text())
+        assert "unknown run" in body, f"Expected 'unknown run' in body but got: {body!r}"
+        assert "run_started" not in body, "Foreign org must NOT receive owner's live events"
+    finally:
+        app.dependency_overrides.pop(current_org, None)
