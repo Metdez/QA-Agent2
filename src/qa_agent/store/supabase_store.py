@@ -1,0 +1,180 @@
+"""Supabase-backed implementations of RunStore and ContextStore.
+
+Every supabase-py call is synchronous (blocking HTTP); each is wrapped in
+``anyio.to_thread.run_sync`` via the ``_run`` helper so the event loop is
+never blocked.
+
+Event durability note: ``append_event`` is intentionally a no-op.  The
+runner buffers events locally in ``events.jsonl`` during the run and uploads
+the whole file via ``save_artifact(org_id, run_id, "events.jsonl", ...)`` in
+its ``finally`` block.  ``get_events`` reads that Storage object.  This keeps
+event writes off the hot path and avoids the read-modify-write chattiness of
+per-event uploads.  For cross-replica live streaming a dedicated events table
+would be appropriate (deferred).
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+
+import anyio
+from supabase import create_client  # noqa: E402 — top-level for monkeypatch
+
+from qa_agent.config import Settings
+from qa_agent.store.types import RunRecord
+
+
+def _row_to_record(d: dict) -> RunRecord:
+    def _ts(v: str | None) -> datetime | None:
+        return datetime.fromisoformat(v) if v else None
+
+    return RunRecord(
+        id=d["id"],
+        org_id=d["org_id"],
+        url=d["url"],
+        brief=d.get("brief"),
+        status=d["status"],
+        summary=d.get("summary"),
+        passed=d.get("passed"),
+        total=d.get("total"),
+        defect_count=d.get("defect_count"),
+        report=d.get("report"),
+        created_at=_ts(d.get("created_at")),
+        finished_at=_ts(d.get("finished_at")),
+    )
+
+
+class SupabaseRunStore:
+    def __init__(self, settings: Settings) -> None:
+        self._c = create_client(settings.supabase_url, settings.supabase_service_role_key)
+        self._bucket = settings.supabase_bucket
+
+    async def _run(self, fn):
+        return await anyio.to_thread.run_sync(fn)
+
+    # ------------------------------------------------------------------
+    # RunStore protocol
+    # ------------------------------------------------------------------
+
+    async def create_run(self, rec: RunRecord) -> None:
+        payload = {
+            "id": rec.id,
+            "org_id": rec.org_id,
+            "url": rec.url,
+            "brief": rec.brief,
+            "status": rec.status,
+        }
+        await self._run(lambda: self._c.table("runs").insert(payload).execute())
+
+    async def finish_run(self, run_id: str, *, status: str, report: dict | None) -> None:
+        upd: dict = {
+            "status": status,
+            "finished_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if report is not None:
+            upd |= {
+                "report": report,
+                "summary": report.get("summary"),
+                "passed": report.get("passed"),
+                "total": report.get("total"),
+                "defect_count": len(report.get("defects", []) or []),
+            }
+        await self._run(lambda: self._c.table("runs").update(upd).eq("id", run_id).execute())
+
+    async def get_run(self, org_id: str, run_id: str) -> RunRecord | None:
+        r = await self._run(
+            lambda: self._c.table("runs")
+            .select("*")
+            .eq("id", run_id)
+            .eq("org_id", org_id)
+            .limit(1)
+            .execute()
+        )
+        return _row_to_record(r.data[0]) if r.data else None
+
+    async def list_runs(self, org_id: str, limit: int = 50) -> list[RunRecord]:
+        r = await self._run(
+            lambda: self._c.table("runs")
+            .select("*")
+            .eq("org_id", org_id)
+            .order("created_at", desc=True)
+            .limit(limit)
+            .execute()
+        )
+        return [_row_to_record(d) for d in r.data]
+
+    async def sweep_orphans(self) -> int:
+        r = await self._run(
+            lambda: self._c.table("runs")
+            .update({"status": "error"})
+            .eq("status", "running")
+            .execute()
+        )
+        return len(r.data or [])
+
+    async def append_event(self, run_id: str, event: dict) -> None:  # noqa: ARG002
+        # Deliberate no-op — see module docstring.
+        return
+
+    async def get_events(self, org_id: str, run_id: str) -> list[dict]:
+        if await self.get_run(org_id, run_id) is None:
+            return []
+        key = f"{org_id}/{run_id}/events.jsonl"
+        try:
+            raw: bytes = await self._run(
+                lambda: self._c.storage.from_(self._bucket).download(key)
+            )
+        except Exception:
+            return []
+        return [json.loads(line) for line in raw.decode("utf-8").splitlines() if line]
+
+    async def save_artifact(
+        self, org_id: str, run_id: str, name: str, data: bytes, content_type: str
+    ) -> None:
+        key = f"{org_id}/{run_id}/{name}"
+        await self._run(
+            lambda: self._c.storage.from_(self._bucket).upload(
+                key, data, {"content-type": content_type, "upsert": "true"}
+            )
+        )
+
+    async def artifact_bytes(self, org_id: str, run_id: str, name: str) -> bytes | None:
+        if await self.get_run(org_id, run_id) is None:
+            return None
+        key = f"{org_id}/{run_id}/{name}"
+        try:
+            return await self._run(
+                lambda: self._c.storage.from_(self._bucket).download(key)
+            )
+        except Exception:
+            return None
+
+
+class SupabaseContextStore:
+    def __init__(self, settings: Settings) -> None:
+        self._c = create_client(settings.supabase_url, settings.supabase_service_role_key)
+
+    async def _run(self, fn):
+        return await anyio.to_thread.run_sync(fn)
+
+    # ------------------------------------------------------------------
+    # ContextStore protocol
+    # ------------------------------------------------------------------
+
+    async def load_context(self, org_id: str) -> str:
+        r = await self._run(
+            lambda: self._c.table("org_context")
+            .select("context")
+            .eq("org_id", org_id)
+            .limit(1)
+            .execute()
+        )
+        return (r.data[0]["context"] or "") if r.data else ""
+
+    async def save_context(self, org_id: str, text: str) -> None:
+        await self._run(
+            lambda: self._c.table("org_context")
+            .upsert({"org_id": org_id, "context": text})
+            .execute()
+        )
