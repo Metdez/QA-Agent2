@@ -117,3 +117,43 @@ class LocalRunStore:
             return None
         f = self._dir(run_id) / name
         return f.read_bytes() if f.exists() else None
+
+
+_MAX_CONTEXT_BYTES = 16 * 1024  # single source: keep equal to context_store.MAX_CONTEXT_BYTES
+
+
+class LocalContextStore:
+    """Per-org master context as `root/<org_id>.md`, atomic write, 16 KB cap."""
+
+    def __init__(self, root: Path):
+        self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def _path(self, org_id: str) -> Path:
+        return self.root / f"{org_id}.md"
+
+    async def load_context(self, org_id: str) -> str:
+        try:
+            text = self._path(org_id).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return ""
+        except Exception:
+            return ""
+        encoded = text.encode("utf-8")
+        if len(encoded) > _MAX_CONTEXT_BYTES:
+            text = encoded[:_MAX_CONTEXT_BYTES].decode("utf-8", errors="ignore")
+        return text
+
+    async def save_context(self, org_id: str, text: str) -> None:
+        path = self._path(org_id)
+        fd, tmp = tempfile.mkstemp(dir=str(self.root), suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            os.replace(tmp, path)
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise

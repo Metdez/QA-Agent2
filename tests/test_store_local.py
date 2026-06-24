@@ -61,3 +61,19 @@ async def test_sweep_orphans_marks_running_as_error(store):
     n = await store.sweep_orphans()
     assert n == 1
     assert (await store.get_run(ORG, "a")).status == "error"
+
+
+from qa_agent.store.local import LocalContextStore
+
+
+async def test_context_store_round_trips(tmp_path):
+    cs = LocalContextStore(tmp_path / "ctx")
+    assert await cs.load_context(ORG) == ""          # empty default, never errors
+    await cs.save_context(ORG, "Product facts here")
+    assert await cs.load_context(ORG) == "Product facts here"
+
+
+async def test_context_store_isolated_per_org(tmp_path):
+    cs = LocalContextStore(tmp_path / "ctx")
+    await cs.save_context(ORG, "org-one")
+    assert await cs.load_context("other") == ""
