@@ -7,3 +7,6 @@ __pycache__/
 logins.md
 .env
 *.local
+
+# Stray upstream Playwright clone — not part of this project
+playwright/
