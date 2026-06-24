@@ -129,6 +129,76 @@ def test_put_context_rejects_oversized_body(client):
     assert r.status_code == 413
 
 
+def test_unknown_report_is_404_not_500(client):
+    """A run that doesn't exist should return 404 with no internal detail leaking."""
+    r = client.get("/report/deadbeef")
+    assert r.status_code == 404
+    # No exception text should leak into the response body
+    body = r.text
+    assert "exc" not in body.lower() and "traceback" not in body.lower()
+
+
+def test_report_serves_stored_html(client, stores):
+    """Seeding a report.html artifact makes GET /report/{id} serve it back."""
+    run_store, _ = stores
+    from qa_agent.auth import DEFAULT_ORG_ID
+
+    rec = RunRecord(id="rpt001", org_id=DEFAULT_ORG_ID, url="https://example.com/x", status="finished")
+    asyncio.run(run_store.create_run(rec))
+    asyncio.run(run_store.save_artifact(DEFAULT_ORG_ID, "rpt001", "report.html",
+                                         b"<html>hi</html>", "text/html"))
+
+    r = client.get("/report/rpt001")
+    assert r.status_code == 200
+    assert "hi" in r.text
+
+
+def test_report_foreign_org_is_404(client, stores):
+    """A run owned by the default org must return 404 to a foreign org."""
+    run_store, _ = stores
+    from qa_agent.auth import DEFAULT_ORG_ID, current_org
+
+    rec = RunRecord(id="rpt002", org_id=DEFAULT_ORG_ID, url="https://example.com/x", status="finished")
+    asyncio.run(run_store.create_run(rec))
+    asyncio.run(run_store.save_artifact(DEFAULT_ORG_ID, "rpt002", "report.html",
+                                         b"<html>secret</html>", "text/html"))
+
+    app.dependency_overrides[current_org] = lambda: "99999999-9999-9999-9999-999999999999"
+    try:
+        r = client.get("/report/rpt002")
+        assert r.status_code == 404
+    finally:
+        app.dependency_overrides.pop(current_org, None)
+
+
+def test_artifact_returns_bytes_org_scoped(client, stores):
+    """Artifact endpoint: returns bytes for the right org; 404 for foreign org; 404 for traversal."""
+    run_store, _ = stores
+    from qa_agent.auth import DEFAULT_ORG_ID, current_org
+
+    rec = RunRecord(id="art001", org_id=DEFAULT_ORG_ID, url="https://example.com/x", status="finished")
+    asyncio.run(run_store.create_run(rec))
+    asyncio.run(run_store.save_artifact(DEFAULT_ORG_ID, "art001", "step-001.png",
+                                         b"\x89PNG...", "image/png"))
+
+    # Correct org: should return the bytes
+    r = client.get("/artifact?run_id=art001&name=step-001.png")
+    assert r.status_code == 200
+    assert r.content == b"\x89PNG..."
+
+    # Foreign org: should return 404
+    app.dependency_overrides[current_org] = lambda: "99999999-9999-9999-9999-999999999999"
+    try:
+        r = client.get("/artifact?run_id=art001&name=step-001.png")
+        assert r.status_code == 404
+    finally:
+        app.dependency_overrides.pop(current_org, None)
+
+    # Path traversal: ValueError from store must surface as 404, not 500
+    r = client.get("/artifact?run_id=art001&name=../../etc/passwd")
+    assert r.status_code == 404
+
+
 def test_events_active_run_foreign_org_is_unknown(client, monkeypatch):
     """IDOR guard: a foreign org must not receive the live event stream of another org's run."""
     from qa_agent.server.app import app

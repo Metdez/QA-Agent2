@@ -179,9 +179,13 @@
       // truncate very long tool outputs in the UI (full text is in events.jsonl)
       html += body.length > 600 ? body.slice(0, 600) + '…' : body;
       div.innerHTML = html;
-      if (ev.screenshot) {
+      if (ev.screenshot && run_id) {
         const img = document.createElement('img');
-        img.src = '/artifact?path=' + encodeURIComponent(ev.screenshot);
+        // ev.screenshot is the bare filename (e.g. "step-001.png"); run_id scopes it to this org.
+        // Note: for Supabase store, screenshots are uploaded at run finish so live thumbnails
+        // may 404 until the run completes; local store serves them live.
+        const name = ev.screenshot.split('/').pop();
+        img.src = '/artifact?run_id=' + encodeURIComponent(run_id) + '&name=' + encodeURIComponent(name);
         div.appendChild(img);
       }
       logEl.appendChild(div);

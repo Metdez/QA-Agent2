@@ -1,12 +1,13 @@
 import asyncio
 import json
 import logging
+import mimetypes
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
@@ -198,44 +199,55 @@ async def events(
 
 
 @app.get("/artifact")
-def artifact(path: str = Query(...)) -> FileResponse:
-    settings = Settings()
-    p = Path(path).resolve()
-    # only serve files under the artifacts dir (is_relative_to avoids the sibling-prefix
-    # bypass that a plain str.startswith check allows, e.g. '.runs' vs '.runs-evil')
-    if not p.is_relative_to(settings.artifacts_dir.resolve()) or not p.exists():
+async def artifact(
+    run_id: str, name: str, request: Request, org: str = Depends(current_org)
+) -> Response:
+    """Serve a named artifact for a run, org-scoped. Rejects path traversal (ValueError → 404)."""
+    try:
+        data = await request.app.state.run_store.artifact_bytes(org, run_id, name)
+    except ValueError:
         raise HTTPException(status_code=404)
-    return FileResponse(str(p))
-
-
-def _safe_run_dir(run_id: str) -> Path:
-    """Resolve a run dir under the artifacts dir; 404 on traversal or if it doesn't exist."""
-    settings = Settings()
-    base = settings.artifacts_dir.resolve()
-    run_dir = (base / run_id).resolve()
-    # is_relative_to (not str.startswith) so a sibling dir like '.runs-evil' can't pass
-    if not run_dir.is_relative_to(base) or not run_dir.is_dir():
+    if data is None:
         raise HTTPException(status_code=404)
-    return run_dir
+    ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    return Response(content=data, media_type=ctype)
 
 
 @app.get("/report/{run_id}")
-def report(run_id: str) -> HTMLResponse:
-    run_dir = _safe_run_dir(run_id)
-    rj = run_dir / "report.json"
-    if not rj.exists():
+async def report(run_id: str, request: Request, org: str = Depends(current_org)) -> HTMLResponse:
+    """Serve the self-contained HTML report for a run, org-scoped."""
+    store = request.app.state.run_store
+    rec = await store.get_run(org, run_id)
+    if rec is None:
         raise HTTPException(status_code=404)
-    try:
-        qa_report = QAReport.model_validate_json(rj.read_text(encoding="utf-8"))
-    except Exception as exc:  # malformed or pre-schema report.json -> clean error, not a 500 stack
-        raise HTTPException(status_code=500, detail=f"report.json could not be parsed: {exc}")
-    return HTMLResponse(render_html(qa_report, run_dir=run_dir, embed=False))
+    html_bytes = await store.artifact_bytes(org, run_id, "report.html")
+    if html_bytes is not None:
+        return HTMLResponse(html_bytes.decode("utf-8"))
+    # Fallback: run finished without an html artifact but we have the structured report.
+    if rec.report:
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            return HTMLResponse(
+                render_html(QAReport.model_validate(rec.report),
+                            run_dir=Path(td), embed=True)
+            )
+    raise HTTPException(status_code=404)
 
 
 @app.get("/report/{run_id}/download")
-def report_download(run_id: str) -> FileResponse:
-    run_dir = _safe_run_dir(run_id)
-    f = run_dir / "report.html"
-    if not f.exists():
+async def report_download(
+    run_id: str, request: Request, org: str = Depends(current_org)
+) -> Response:
+    """Download the self-contained HTML report as an attachment, org-scoped."""
+    store = request.app.state.run_store
+    rec = await store.get_run(org, run_id)
+    if rec is None:
         raise HTTPException(status_code=404)
-    return FileResponse(str(f), media_type="text/html", filename=f"qa-report-{run_id[:8]}.html")
+    html_bytes = await store.artifact_bytes(org, run_id, "report.html")
+    if html_bytes is None:
+        raise HTTPException(status_code=404)
+    return Response(
+        content=html_bytes,
+        media_type="text/html",
+        headers={"Content-Disposition": f'attachment; filename="qa-report-{run_id[:8]}.html"'},
+    )
