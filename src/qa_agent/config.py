@@ -39,5 +39,10 @@ class Settings(BaseSettings):
 
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     artifacts_dir: Path = _PROJECT / ".runs"
+    # Persistent operator-authored product knowledge, injected into every run's first message.
+    context_file: Path = Field(
+        default=_PROJECT / "data" / "master_context.md",
+        validation_alias="QA_CONTEXT_FILE",
+    )
     allow_destructive: bool = False
     allow_outbound: bool = False
