@@ -201,3 +201,28 @@ def test_build_input_omits_product_context_when_whitespace_only():
         master_context="   \n  ",
     )["messages"]
     assert "PRODUCT CONTEXT" not in text
+
+
+@pytest.mark.browser
+async def test_run_qa_injects_saved_master_context(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENROUTER", "k")
+    settings = Settings(headless=True, artifacts_dir=tmp_path, context_file=tmp_path / "ctx.md")
+    from qa_agent.context_store import save_master_context
+    save_master_context(settings, "Enlaye risk platform — controllers are the users.")
+
+    captured = {}
+
+    class _CapturingAgent:
+        async def astream(self, _input, config=None, stream_mode=None):
+            captured["first"] = _input["messages"]
+            yield {"tools": {"messages": [type("M", (), {"name": "snapshot", "content": "ok"})()]}}
+
+    events = []
+    async for ev in run_qa(
+        url="https://example.com/x", brief=None, creds=None, settings=settings,
+        agent_factory=lambda session, s: _CapturingAgent(),
+    ):
+        events.append(ev)
+
+    assert "Enlaye risk platform" in captured["first"]
+    assert "PRODUCT CONTEXT" in captured["first"]

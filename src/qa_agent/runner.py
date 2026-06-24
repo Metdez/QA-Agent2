@@ -8,6 +8,7 @@ from qa_agent.agent import build_agent
 from qa_agent.browser.auth_flow import complete_login
 from qa_agent.browser.session import BrowserSession
 from qa_agent.config import Settings
+from qa_agent.context_store import load_master_context
 from qa_agent.inbox import EmailAccount
 from qa_agent.obs import (
     add_run_log_file,
@@ -234,8 +235,11 @@ async def run_qa(
             # - creds but 2FA/error blocked: browser may be stuck on the auth challenge page
             # Either way the agent should start at the right place, not navigate itself.
             await _reset_to_feature_url(session, url)
+        # Read the persisted master context once, eagerly — pins this run's context at start so
+        # a Save mid-run cannot mutate an in-flight run. The saved file is the single source of truth.
+        master_context = load_master_context(settings)
         agent = agent_factory(session, settings)
-        first = build_input(url, brief, login_status, session.page.url)
+        first = build_input(url, brief, login_status, session.page.url, master_context=master_context)
         async for ev in stream_events(agent, first, thread_id):
             if ev.get("type") == "message":
                 last_message = ev.get("content")
