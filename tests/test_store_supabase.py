@@ -39,6 +39,21 @@ async def test_create_run_calls_insert(monkeypatch):
     assert calls["table"] == "runs" and calls["insert"]["id"] == "abc"
 
 
+async def test_get_run_invalid_uuid_returns_none_without_query(monkeypatch):
+    """A non-UUID run_id must short-circuit to None (404), never hit the uuid column (500)."""
+    from qa_agent.config import Settings
+    import qa_agent.store.supabase_store as mod
+
+    class _Client:
+        def table(self, name):
+            raise AssertionError("get_run must not query for a non-UUID id")
+
+    monkeypatch.setattr(mod, "create_client", lambda url, key: _Client())
+    settings = Settings(supabase_url="https://x.supabase.co", supabase_service_role_key="svc")
+    store = mod.SupabaseRunStore(settings)
+    assert await store.get_run("00000000-0000-0000-0000-000000000001", "deadbeef") is None
+
+
 # ---------------------------------------------------------------------------
 # Test: finish_run calls .table("runs").update(...).eq("id", ...)
 # ---------------------------------------------------------------------------
@@ -108,7 +123,7 @@ async def test_get_run_returns_record(monkeypatch):
     settings = Settings(supabase_url="https://x.supabase.co",
                         supabase_service_role_key="svc")
     store = mod.SupabaseRunStore(settings)
-    rec = await store.get_run("org", "abc")
+    rec = await store.get_run("org", "11111111-1111-1111-1111-111111111111")  # real ids are uuids
     assert isinstance(rec, RunRecord)
     assert rec.id == "abc" and rec.url == "https://x.test"
 

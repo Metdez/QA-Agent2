@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from uuid import UUID
 
 import anyio
 from supabase import create_client  # noqa: E402 — top-level for monkeypatch
@@ -86,6 +87,12 @@ class SupabaseRunStore:
         await self._run(lambda: self._c.table("runs").update(upd).eq("id", run_id).execute())
 
     async def get_run(self, org_id: str, run_id: str) -> RunRecord | None:
+        # `runs.id` is a uuid column; a non-UUID id (e.g. a guessed/garbage path) would make
+        # Postgres raise. Treat it as "not found" so callers return 404, not 500.
+        try:
+            UUID(str(run_id))
+        except (ValueError, TypeError):
+            return None
         r = await self._run(
             lambda: self._c.table("runs")
             .select("*")
