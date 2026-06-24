@@ -41,6 +41,19 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="QA Tester Agent", lifespan=lifespan)
 
 
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    resp = await call_next(request)
+    resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    return resp
+
+
+@app.exception_handler(Exception)
+async def unhandled(request: Request, exc: Exception) -> JSONResponse:
+    _log.exception("unhandled error")
+    return JSONResponse(status_code=500, content={"detail": "internal error"})
+
+
 def get_run_store(request: Request):
     return request.app.state.run_store
 
