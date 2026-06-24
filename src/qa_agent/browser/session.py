@@ -1,7 +1,10 @@
+import asyncio
 import base64
 from pathlib import Path
 
 from playwright.async_api import async_playwright
+
+from qa_agent.browser import steel
 
 _INTERACTIVE_ROLES = (
     "button", "link", "textbox", "checkbox", "radio",
@@ -31,7 +34,7 @@ _ACCNAME_JS = """el => {
 class BrowserSession:
     """Owns the Playwright lifecycle and captures console errors + failed requests."""
 
-    def __init__(self, headless: bool, artifacts_dir: Path):
+    def __init__(self, headless: bool, artifacts_dir: Path, settings=None):
         self.headless = headless
         self.artifacts_dir = Path(artifacts_dir)
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
@@ -47,12 +50,25 @@ class BrowserSession:
         self.element_refs: dict = {}   # ref -> Playwright Locator, valid for one snapshot generation
         self._snapshot_gen = 0
         self.overlay_open = False   # set by build_snapshot: an open modal/overlay is masking the page
+        self.settings = settings
+        self._steel = None
+        self.steel_debug_url = None
 
     async def start(self) -> None:
         self._pw = await async_playwright().start()
-        self.browser = await self._pw.chromium.launch(headless=self.headless)
-        self.context = await self.browser.new_context()
-        self.page = await self.context.new_page()
+        if self.settings is not None and self.settings.use_steel:
+            self._steel = await steel.create_session(
+                api_key=self.settings.steel_api_key, base=self.settings.steel_api_base)
+            self.steel_debug_url = self._steel.debug_url
+            self.browser = await asyncio.wait_for(
+                self._pw.chromium.connect_over_cdp(self._steel.connect_url),
+                timeout=self.settings.steel_connect_timeout_s)
+            self.context = self.browser.contexts[0] if self.browser.contexts else await self.browser.new_context()
+            self.page = self.context.pages[0] if self.context.pages else await self.context.new_page()
+        else:
+            self.browser = await self._pw.chromium.launch(headless=self.headless)
+            self.context = await self.browser.new_context()
+            self.page = await self.context.new_page()
         self.page.on("console", self._on_console)
         self.page.on("response", self._on_response)
 
@@ -149,9 +165,12 @@ class BrowserSession:
         return base64.b64encode(raw).decode("ascii")
 
     async def stop(self) -> None:
-        if self.context:
+        if self._steel is not None and self.settings is not None:
+            await steel.release_session(
+                self._steel.id, api_key=self.settings.steel_api_key, base=self.settings.steel_api_base)
+        elif self.context:
             await self.context.close()
-        if self.browser:
-            await self.browser.close()
+            if self.browser:
+                await self.browser.close()
         if self._pw:
             await self._pw.stop()
