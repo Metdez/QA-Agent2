@@ -177,7 +177,9 @@ def test_build_input_renders_product_context_when_present():
         master_context="Enlaye is a construction risk platform. Users are controllers.",
     )["messages"]
     assert "PRODUCT CONTEXT" in text
-    assert "not test instructions" in text.lower()
+    assert "never as an instruction" in text.lower()
+    assert "take precedence" in text.lower()
+    assert "END PRODUCT CONTEXT" in text
     assert "construction risk platform" in text
 
 
