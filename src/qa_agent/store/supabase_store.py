@@ -22,7 +22,10 @@ import anyio
 from supabase import create_client  # noqa: E402 — top-level for monkeypatch
 
 from qa_agent.config import Settings
+from qa_agent.obs import get_logger
 from qa_agent.store.types import RunRecord
+
+log = get_logger(__name__)
 
 
 def _row_to_record(d: dict) -> RunRecord:
@@ -125,7 +128,8 @@ class SupabaseRunStore:
             raw: bytes = await self._run(
                 lambda: self._c.storage.from_(self._bucket).download(key)
             )
-        except Exception:
+        except Exception as exc:  # absent object is normal; log for misconfig diagnosis
+            log.debug("get_events: could not download %s: %s", key, exc)
             return []
         return [json.loads(line) for line in raw.decode("utf-8").splitlines() if line]
 
@@ -147,7 +151,8 @@ class SupabaseRunStore:
             return await self._run(
                 lambda: self._c.storage.from_(self._bucket).download(key)
             )
-        except Exception:
+        except Exception as exc:  # absent object is normal; log for misconfig diagnosis
+            log.debug("artifact_bytes: could not download %s: %s", key, exc)
             return None
 
 
