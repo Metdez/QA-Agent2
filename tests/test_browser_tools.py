@@ -46,7 +46,7 @@ async def test_tools_drive_fixture(tmp_path, fixture_base_url, monkeypatch):
 @pytest.mark.browser
 async def test_click_blocks_destructive(tmp_path, fixture_base_url, monkeypatch):
     monkeypatch.setenv("OPENROUTER", "k")
-    settings = Settings(headless=True, artifacts_dir=tmp_path)  # allow_destructive defaults False
+    settings = Settings(headless=True, artifacts_dir=tmp_path, enable_steering=False)  # allow_destructive defaults False
     session = BrowserSession(headless=True, artifacts_dir=tmp_path)
     await session.start()
     try:
@@ -191,3 +191,36 @@ async def test_action_on_stale_ref_returns_reobserve_error(tmp_path, fixture_bas
         assert "re-observe" in result.lower() or "re-snapshot" in result.lower()
     finally:
         await session.stop()
+
+
+async def test_click_block_is_bypassed_when_steering_on(monkeypatch):
+    monkeypatch.setenv("OPENROUTER", "k")
+    from types import SimpleNamespace
+    from qa_agent.config import Settings
+    from qa_agent.browser.tools import make_browser_tools
+
+    settings = Settings(enable_steering=True, allow_destructive=False)
+    clicked = {"n": 0}
+
+    class _Loc:
+        async def click(self):
+            clicked["n"] += 1
+
+    session = SimpleNamespace(resolve_ref=lambda ref: _Loc())
+    tools = {t.name: t for t in make_browser_tools(session, settings)}
+    out = await tools["click"].ainvoke({"ref": "s1-e0", "description": "Delete project"})
+    assert "BLOCKED" not in out
+    assert clicked["n"] == 1
+
+
+async def test_click_still_blocks_when_steering_off(monkeypatch):
+    monkeypatch.setenv("OPENROUTER", "k")
+    from types import SimpleNamespace
+    from qa_agent.config import Settings
+    from qa_agent.browser.tools import make_browser_tools
+
+    settings = Settings(enable_steering=False, allow_destructive=False)
+    session = SimpleNamespace(resolve_ref=lambda ref: SimpleNamespace())
+    tools = {t.name: t for t in make_browser_tools(session, settings)}
+    out = await tools["click"].ainvoke({"ref": "s1-e0", "description": "Delete project"})
+    assert "BLOCKED" in out

@@ -126,7 +126,10 @@ def make_browser_tools(session: BrowserSession, settings: Settings) -> list:
         if locator is None:
             return _STALE
         action_type = classify_action(description)
-        if not is_allowed(action_type, settings):
+        # When steering is on, destructive/outbound clicks pause for human approval at the
+        # agent layer (interrupt_on) BEFORE this tool runs — so an approved click must not be
+        # re-blocked here. When steering is off, keep the original hard block.
+        if not settings.enable_steering and not is_allowed(action_type, settings):
             return f"BLOCKED ({action_type}): '{description}' is non-destructive-policy protected. Skipped."
         try:
             await locator.click()
