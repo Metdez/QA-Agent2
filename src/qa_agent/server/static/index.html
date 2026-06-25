@@ -28,9 +28,20 @@
     button#go:disabled { background: #93c5fd; cursor: not-allowed; }
 
     /* Live log — its own scroll box so streaming events never scroll the page away from the live view */
-    #log { margin-top: 1.5rem; max-height: 420px; overflow-y: auto;
+    #log, #report-logs { margin-top: 1.5rem; max-height: 420px; overflow-y: auto;
            border: 1px solid #f0f0f0; border-radius: 6px; }
     #log:empty { border: none; }
+
+    /* In-app report view: replaces the page (no new tab) with a back button, the run logs, and
+       the self-contained report embedded in an iframe. */
+    #report-view { display: none; }
+    #report-bar { display: flex; align-items: center; gap: .75rem; margin-bottom: 1rem; }
+    #report-back { padding: .45rem 1rem; background: #374151; color: #fff; border: none;
+                   border-radius: 6px; font: 600 .85rem system-ui; cursor: pointer; }
+    #report-back:hover { background: #1f2937; }
+    #report-frame { width: 100%; height: 80vh; border: 1px solid #e5e7eb; border-radius: 8px; margin-top: 1rem; }
+    #report-logs summary { cursor: pointer; font-weight: 600; font-size: .85rem; color: #374151; }
+    details.report-logs-wrap { margin-top: .5rem; }
     .ev { padding: .5rem .75rem; border-left: 3px solid #d1d5db; margin: .3rem 0;
           background: #f9fafb; font-size: .82rem; border-radius: 0 4px 4px 0; }
     .ev b { font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; color: #6b7280; margin-right: .4rem; }
@@ -48,6 +59,7 @@
   </style>
 </head>
 <body>
+  <div id="main-view">
   <h1>QA Tester Agent</h1>
 
   <div class="form-grid">
@@ -117,6 +129,19 @@
           style="display:none;width:100%;height:600px;margin-top:.9rem;border:1px solid #e5e7eb;border-radius:8px"></iframe>
 
   <div id="log"></div>
+  </div><!-- /main-view -->
+
+  <div id="report-view">
+    <div id="report-bar">
+      <button id="report-back" type="button">&larr; Back</button>
+      <a id="report-dl" href="#" style="margin-left:auto;color:#2563eb">Download standalone</a>
+    </div>
+    <details class="report-logs-wrap" open>
+      <summary>Run logs</summary>
+      <div id="report-logs"></div>
+    </details>
+    <iframe id="report-frame" title="QA report"></iframe>
+  </div>
 
   <script>
     const logEl = document.getElementById('log');
@@ -131,6 +156,29 @@
     // Steel runs: swap the MJPEG img for Steel's smooth WebRTC viewer iframe.
     function showSteel(url) { stopLive(); steelEl.src = url; steelEl.style.display = 'block'; }
     function hideSteel() { steelEl.src = ''; steelEl.style.display = 'none'; }
+
+    // In-app report view: show the self-contained report in an iframe (no new tab) alongside the
+    // run logs, with a back button. The report HTML is embed=True so it renders fully in the frame.
+    const mainView = document.getElementById('main-view');
+    const reportView = document.getElementById('report-view');
+    const reportFrame = document.getElementById('report-frame');
+    const reportLogs = document.getElementById('report-logs');
+    const reportDl = document.getElementById('report-dl');
+
+    function showReport(tid) {
+      reportLogs.innerHTML = logEl.innerHTML || '<div class="ev">(no log events captured)</div>';
+      reportFrame.src = '/report/' + tid;
+      reportDl.href = '/report/' + tid + '/download';
+      mainView.style.display = 'none';
+      reportView.style.display = 'block';
+      window.scrollTo(0, 0);
+    }
+    function backFromReport() {
+      reportView.style.display = 'none';
+      mainView.style.display = '';
+      reportFrame.src = '';  // drop the embedded report so it isn't left running in the background
+    }
+    document.getElementById('report-back').onclick = backFromReport;
 
     const ctxEl = document.getElementById('master_context');
     const ctxStatus = document.getElementById('context-status');
@@ -289,12 +337,14 @@
           // thread_id, so ev.thread_id === run_id; prefer run_id and fall back to thread_id.
           const tid = run_id || ev.thread_id;
           if (tid) {
-            document.getElementById('report-links').innerHTML =
-              '<a href="/report/' + tid + '" target="_blank" ' +
-              'style="display:inline-block;padding:.5rem 1rem;background:#16a34a;color:#fff;' +
-              'border-radius:6px;text-decoration:none;font-weight:600">View Report &rarr;</a> ' +
-              '<a href="/report/' + tid + '/download" ' +
-              'style="margin-left:.5rem;color:#2563eb">Download standalone</a>';
+            const btn = document.createElement('button');
+            btn.textContent = 'View Report →';
+            btn.style.cssText = 'padding:.5rem 1rem;background:#16a34a;color:#fff;border:none;' +
+              'border-radius:6px;font:600 .9rem system-ui;cursor:pointer';
+            btn.onclick = () => showReport(tid);
+            const links = document.getElementById('report-links');
+            links.innerHTML = '';
+            links.appendChild(btn);
           }
         }
         if (ev.type === 'error') {
