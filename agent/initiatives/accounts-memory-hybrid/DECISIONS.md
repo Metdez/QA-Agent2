@@ -27,11 +27,21 @@ entity. Every existing `org_id`-scoped table/endpoint keeps working; the value
 flowing through `current_org()` just becomes a real uid. Teams stay out of scope;
 when they come, a real org layer sits above the user.
 
-## D5 — JWT verification: local HS256 via PyJWT against `SUPABASE_JWT_SECRET` (2026-06-25)
-No per-request network call. Confirmed appropriate: `supabase/config.toml` has
-`signing_keys_path` commented out (symmetric signing) and `jwt_expiry = 3600`.
-**Ceiling:** if the project moves to asymmetric signing keys, swap to JWKS
-verification — same `current_org()` body, no caller changes.
+## D5 — JWT verification: local HS256 via `SUPABASE_JWT_SECRET` — SUPERSEDED by D12 (2026-06-25)
+Was: local HS256 verify, justified by the LOCAL `config.toml` having `signing_keys_path`
+commented. **Wrong for the hosted project.** See D12.
+
+## D12 — JWT verification: JWKS / ES256 (asymmetric) — supersedes D5 (2026-06-25)
+**Reality check during T8 access work:** the hosted Supabase project (`Licom-ai`, created
+2026-06-24) signs tokens with **ES256** — its signing keys are `ES256 in_use` + `HS256
+previously_used`, and the JWKS publishes an EC/ES256 key. So live access tokens are ES256;
+HS256-secret verification would reject every real token → every authed user silently
+demoted to demo. Fix: `verify_supabase_token` verifies via **JWKS** (PyJWT `PyJWKClient`
+against `{SUPABASE_URL}/auth/v1/.well-known/jwks.json`), `algorithms=["ES256"]`,
+`audience="authenticated"`. Needs `cryptography` (present, 49.0.0). **`SUPABASE_JWT_SECRET`
+is no longer needed** — verification keys come from the public JWKS; the only required
+config is `SUPABASE_URL` (already set). One fewer secret in `.env`/Railway. Fail-closed to
+demo on any JWKS/network/verify error.
 
 ## D6 — RLS stance unchanged for v1: app-layer enforcement (2026-06-25)
 Tables stay RLS-on / no-policy; backend holds the service-role key and isolates by

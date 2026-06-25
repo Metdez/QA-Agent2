@@ -73,7 +73,7 @@ PYTHONPATH=src ../.venv/bin/python -m uvicorn qa_agent.server.app:app --port 876
 
 **Deploy steps**: `supabase db push` (applies `supabase/migrations/`), create the private `qa-artifacts` bucket (MIME-restricted: png/json/html/text) in Studio, set the Railway env vars, then `railway up`. Healthcheck is `GET /health`.
 
-**Auth is live (partial)**: Supabase Auth + user accounts are built. `current_org()` verifies a Supabase JWT (HS256 via PyJWT from `Authorization` header or `access_token` cookie) → returns the user's uid; no/invalid token falls back to `DEMO_ORG_ID`. Authed-only routes like `GET /runs` use `require_user()` to gate (401 to anonymous). The **demo lane remains open by design**: anonymous `POST /run` is allowed, rate-limited per client IP. See **Deferred work** below for what's still pending (per-user RLS).
+**Auth is live (partial)**: Supabase Auth + user accounts are built. `current_org()` verifies a Supabase **ES256** JWT against the project's **JWKS** (PyJWT `PyJWKClient`; token from the `Authorization` header or `access_token` cookie) → returns the user's uid; no/invalid token falls back to `DEMO_ORG_ID`. (No `SUPABASE_JWT_SECRET` — keys come from the public JWKS; only `SUPABASE_URL` is needed.) Authed-only routes like `GET /runs` use `require_user()` to gate (401 to anonymous). The **demo lane remains open by design**: anonymous `POST /run` is allowed, rate-limited per client IP. See **Deferred work** below for what's still pending (per-user RLS).
 
 ## Tests
 

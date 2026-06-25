@@ -5,14 +5,20 @@
 
 ## ▶ Resume here (next action)
 
-**Accounts CODE-COMPLETE + reviewed (final whole-branch review: merge-after-fixes →
-fix applied).** All that remains is **human-gated**:
-1. **T8 ops** — Supabase: get JWT secret → `.env`/Railway `SUPABASE_JWT_SECRET`; add
-   Redirect URLs (localhost + Railway) in Auth settings; confirm email-confirm setting.
-2. **Live browser E2E** — signup/login/reset/demo-upsell/history against real Supabase.
-3. **Merge decision** (Zack) — branch `feature/user-accounts` → main, then deploy.
+**Accounts CODE-COMPLETE + reviewed + BACKEND E2E-VERIFIED against the live Supabase
+project.** Backend ops done by me; only two human-gated items remain:
+1. **Live BROWSER E2E** — signup → email-confirm click → login → password-reset email →
+   demo-upsell → history, in a real browser (needs a human + email inbox; signup requires
+   email confirmation, `mailer_autoconfirm=false`).
+2. **Merge decision** (Zack) — branch `feature/user-accounts` → main, then `railway up`.
 Then sub-project 2 (Domain-Aware Memory): spec → plan → build.
-Suite: 205 passed, 2 pre-existing `report_html` fails (unrelated uncommitted work).
+
+**Done in T8 ops:** local `.env` populated from Railway (URL/anon/service-role); Supabase
+Auth `uri_allow_list` + `site_url` set (localhost + Railway); confirmed Railway prod has
+`SUPABASE_URL` and needs **no new env** (JWKS, no `SUPABASE_JWT_SECRET`). Backend E2E with a
+real ES256 token: `/runs` → 200 (Bearer + cookie), 401 (anon + garbage). See
+[[jwks-es256-not-hs256]].
+Suite: 206 passed, 2 pre-existing `report_html` fails (unrelated uncommitted work).
 
 **Known pre-existing failures (NOT this initiative):** `tests/test_report_html.py::
 test_renders_core_content` + `test_empty_report_renders_fallbacks` fail due to the
@@ -21,8 +27,8 @@ when reading suite output; baseline is "2 failed, rest pass".
 
 ## Current phase
 
-**Sub-project 1 (User Accounts) — implementation not yet started.** Spec + plan
-written, reviewed, committed on branch `feature/user-accounts`.
+**Sub-project 1 (User Accounts) — code-complete, reviewed, backend E2E-verified** on
+branch `feature/user-accounts`. Awaiting human browser-E2E + merge decision.
 
 ## Sub-project status
 
@@ -51,7 +57,10 @@ Plan: [../../../docs/superpowers/plans/2026-06-25-user-accounts.md](../../../doc
 - [x] T7 — `/config` endpoint (`90dd0d4`) + front-end auth UI (`17f1de5`); cookie-auth fix
       for EventSource/img/iframe (`0b13b6b` backend + `606c7bb` frontend, see D11).
       Code-reviewed; live browser E2E pending (human-gated).
-- [ ] T8 — Supabase dashboard + Railway env (ops, human-gated)
+- [~] T8 — ops: `.env` populated, Supabase redirect allow-list + site_url set, Railway env
+      confirmed (no new vars; JWKS needs no secret). Backend E2E green vs real ES256 token.
+      Remaining: human browser E2E (signup→confirm→login→reset) + merge.
+      ⚠ T1's commit added `SUPABASE_JWT_SECRET`; later REMOVED in the JWKS switch (`4989a76`).
 - [x] T9 — docs + master-space update (`9101d91`): new `auth-tenant-model` atom,
       updated `public-url-open` + INDEX + status + CLAUDE.md deferred-work.
 - [x] Final whole-branch review (opus) → merge-after-fixes; applied stale-cookie
@@ -75,3 +84,10 @@ Plan: [../../../docs/superpowers/plans/2026-06-25-user-accounts.md](../../../doc
   authed runs unwatchable. Fixed at root cause (D11): `current_org` cookie fallback +
   frontend cookie sync. T9 docs (documentation-engineer). Final opus whole-branch review:
   merge-after-fixes → applied stale-cookie preflight refresh. Accounts code-complete; 205 pass.
+- **2026-06-25** — Zack granted CLI access; ran T8 ops. **Discovered the hosted Supabase
+  project signs ES256, not HS256** ([[jwks-es256-not-hs256]], D12) — the HS256 plan would
+  have demoted every authed user. Reworked verifier to JWKS/ES256 (security-engineer),
+  dropped `SUPABASE_JWT_SECRET`, pinned `cryptography`. Populated `.env` from Railway, set
+  Supabase redirect allow-list + site_url. **Backend E2E vs a real ES256 token: `/runs` 200
+  (Bearer + cookie), 401 (anon + garbage); throwaway user cleaned up.** Corrected all docs
+  HS256→JWKS. 206 pass. Remaining: human browser E2E + merge.

@@ -12,11 +12,14 @@ User accounts (Supabase Auth, email/password) with a public demo lane.
 existing `org_id`-scoped table/endpoint kept working; the value flowing through
 `current_org()` is just a real uid now instead of the fixed constant.
 
-**`current_org()`** verifies a Supabase access token (HS256 via PyJWT against
-`SUPABASE_JWT_SECRET`) from the `Authorization` header OR an `access_token` cookie →
+**`current_org()`** verifies a Supabase access token — **ES256, against the project's
+JWKS** (PyJWT `PyJWKClient` at `{SUPABASE_URL}/auth/v1/.well-known/jwks.json`; the hosted
+project signs ES256, not HS256 → no shared secret, only `SUPABASE_URL` needed, plus the
+`cryptography` lib) — from the `Authorization` header OR an `access_token` cookie →
 returns the uid; no/invalid token → `DEMO_ORG_ID` (the repurposed old `DEFAULT_ORG_ID`).
-The cookie path is required because browser-native GETs (EventSource `/events`, `<img>`
-`/live`, iframe `/report`) cannot send an `Authorization` header.
+Verified end-to-end against a real ES256 token (see [[jwks-es256-not-hs256]]). The cookie
+path is required because browser-native GETs (EventSource `/events`, `<img>` `/live`,
+iframe `/report`) cannot send an `Authorization` header.
 
 **`require_user()`** gates authed-only routes — `GET /runs` 401s anonymous callers.
 

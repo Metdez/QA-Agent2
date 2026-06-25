@@ -44,13 +44,13 @@ user id (`auth.users.id`).**
   or invalid/expired token → returns the **demo org sentinel** (the existing
   `DEFAULT_ORG_ID`, repurposed as `DEMO_ORG_ID`) and marks the request anonymous.
   Endpoint signatures do **not** change (they already `Depends(current_org)`).
-- **JWT verification:** local **HS256** verify via **PyJWT** against
-  `SUPABASE_JWT_SECRET` — no per-request network call. Confirmed appropriate: the
-  project's `supabase/config.toml` has `signing_keys_path` commented out (default
-  symmetric signing), and `jwt_expiry = 3600`.
-  - *Ceiling / upgrade path:* if the project later moves to asymmetric signing keys,
-    swap to JWKS verification (PyJWKClient) — same `current_org()` body, no caller
-    changes.
+- **JWT verification:** **CORRECTED during implementation (see DECISIONS D12).** The
+  hosted project signs tokens with **ES256 (asymmetric)**, not HS256 — so verification
+  is via **JWKS** (PyJWT `PyJWKClient` against `{SUPABASE_URL}/auth/v1/.well-known/jwks.json`),
+  `algorithms=["ES256"]`, `audience="authenticated"`, fail-closed to demo. **No
+  `SUPABASE_JWT_SECRET` is used** — the only required config is `SUPABASE_URL` (already
+  set); needs the `cryptography` lib. (The original HS256-shared-secret plan below was
+  wrong for this project and was not shipped.)
 - **Two-tier access via a second dependency `require_user()`** — returns HTTP 401 for
   anonymous requests. Guards authed-only routes (`/runs` history, the future
   domains/memory endpoints). The run/observe routes stay reachable by demo users:

@@ -78,8 +78,10 @@ de-risk spike, before writing its spec.
 ## Env vars
 
 Existing: `OPENROUTER`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`.
-New (this initiative): `SUPABASE_JWT_SECRET` (HS256 verify), `QA_DEMO_RUN_LIMIT`,
-`QA_DEMO_RUN_WINDOW_S` (demo-lane rate limit knobs).
+New (this initiative): `QA_DEMO_RUN_LIMIT`, `QA_DEMO_RUN_WINDOW_S` (demo-lane rate limit knobs).
+**No `SUPABASE_JWT_SECRET`** — JWT verification is JWKS/ES256 against the public JWKS
+derived from `SUPABASE_URL` (see [maps link in INDEX] knowledge `jwks-es256-not-hs256`).
+Railway prod already has `SUPABASE_URL`, so the auth feature needs **no new Railway env**.
 
 ## Test commands
 

@@ -33,6 +33,7 @@
 | [tools-survive-closed-page](knowledge/tools-survive-closed-page.md) | gotcha | page-touching tools return "session ended" on a closed page, never raise — else the run aborts with an empty report |
 | [public-url-open](knowledge/public-url-open.md) | decision | public URL demo lane open by design; real auth in current_org; authed routes gated by require_user |
 | [auth-tenant-model](knowledge/auth-tenant-model.md) | decision | one user = one tenant; current_org verifies Supabase JWT (header/cookie) or demo fallback; require_user gates /runs |
+| [jwks-es256-not-hs256](knowledge/jwks-es256-not-hs256.md) | gotcha | hosted Supabase signs ES256 — verify via JWKS, not HS256 shared secret; only SUPABASE_URL needed |
 | [finally-publish-order](knowledge/finally-publish-order.md) | lesson | runner persists in `finally`; emits `run_finished` before events.jsonl |
 | [dispatch-handoff](knowledge/dispatch-handoff.md) | convention | hand a dispatched subagent the master-space paths it needs — it starts blank |
 | [hitl-steering](knowledge/hitl-steering.md) | decision | HITL steering — Phase 1: approval gates (interrupt_on); Phase 2: always-available free-form steering (SteerInjectionMiddleware) |
