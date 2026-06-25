@@ -128,6 +128,16 @@
   <iframe id="steelview" title="live browser view" sandbox="allow-scripts allow-same-origin"
           style="display:none;width:100%;height:600px;margin-top:.9rem;border:1px solid #e5e7eb;border-radius:8px"></iframe>
 
+  <div id="steer-panel" style="display:none;border:1px solid #d33;padding:12px;margin-top:8px;border-radius:6px;">
+    <div><strong>&#9208; Agent paused — needs your call:</strong> <span id="steer-action"></span></div>
+    <textarea id="steer-msg" placeholder="Optional note / guidance (used by Reject &amp; Respond)" style="width:100%;margin:6px 0;"></textarea>
+    <div>
+      <button id="steer-approve">Approve</button>
+      <button id="steer-reject">Reject</button>
+      <button id="steer-respond">Respond &amp; steer</button>
+    </div>
+  </div>
+
   <div id="log"></div>
   </div><!-- /main-view -->
 
@@ -320,6 +330,19 @@
       statusBar.textContent = 'Run ' + run_id.slice(0, 8) + ' in progress…';
       startLive(run_id);
 
+      async function sendSteer(decision) {
+        const message = document.getElementById('steer-msg').value;
+        await fetch('/steer/' + run_id, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ decision, message }),
+        });
+        document.getElementById('steer-panel').style.display = 'none';
+      }
+      document.getElementById('steer-approve').onclick = () => sendSteer('approve');
+      document.getElementById('steer-reject').onclick  = () => sendSteer('reject');
+      document.getElementById('steer-respond').onclick = () => sendSteer('respond');
+
       const es = new EventSource('/events/' + run_id);
       es.onmessage = (e) => {
         const ev = JSON.parse(e.data);
@@ -349,6 +372,16 @@
         }
         if (ev.type === 'error') {
           statusBar.textContent = 'Error: ' + (ev.message || 'unknown');
+        }
+        if (ev.type === 'awaiting_input') {
+          const a = ev.action || {};
+          document.getElementById('steer-action').textContent =
+            a.name + (a.description ? ': ' + a.description : '');
+          document.getElementById('steer-panel').style.display = 'block';
+        }
+        if (ev.type === 'resumed' || ev.type === 'steer_timeout') {
+          document.getElementById('steer-panel').style.display = 'none';
+          document.getElementById('steer-msg').value = '';
         }
       };
       es.onerror = () => {
