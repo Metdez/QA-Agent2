@@ -35,6 +35,12 @@ _CONTENT_TYPES = {".png": "image/png", ".json": "application/json",
                   ".html": "text/html", ".jsonl": "text/plain"}
 
 
+def _scrub_steel(text: str) -> str:
+    """Strip the Steel apiKey from a string before it reaches the event stream / events.jsonl.
+    The constructed CDP connect URL carries `?apiKey=...`, which can surface in a connect error."""
+    return re.sub(r"apiKey=[^&\s\"']+", "apiKey=***", text or "")
+
+
 def _normalize_url(url: str) -> str:
     """Ensure the URL has an https:// scheme so Playwright can navigate to it.
     Playwright's goto() raises an Error on schemeless input like 'enlaye.dev'."""
@@ -287,7 +293,7 @@ async def run_qa(
     except Exception as exc:
         errored = True
         log.warning("run %s error: %s", thread_id[:8], exc)
-        yield _emit({"type": "error", "message": str(exc)})
+        yield _emit({"type": "error", "message": _scrub_steel(str(exc))})
     finally:
         LIVE_SESSIONS.pop(thread_id, None)  # stop the live stream before the page closes
         await session.stop()
