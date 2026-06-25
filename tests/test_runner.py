@@ -254,6 +254,7 @@ async def test_run_qa_persists_run_and_events_to_store(tmp_path):
             self.page = type("P", (), {"url": "https://example.com/x"})()
             self.credentials = None
             self.email_account = None
+            self._steel = None  # local-run stub; no Steel session
         async def start(self): ...
         async def stop(self): ...
 
@@ -305,6 +306,7 @@ async def test_published_events_jsonl_includes_run_finished(tmp_path):
             self.page = type("P", (), {"url": "https://example.com/x"})()
             self.credentials = None
             self.email_account = None
+            self._steel = None  # local-run stub; no Steel session
         async def start(self): ...
         async def stop(self): ...
 

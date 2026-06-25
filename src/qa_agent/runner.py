@@ -249,15 +249,21 @@ async def run_qa(
         _append_event(events_path, ev)
         return ev
 
-    session = BrowserSession(headless=settings.headless, artifacts_dir=run_dir)
+    session = BrowserSession(headless=settings.headless, artifacts_dir=run_dir, settings=settings)
     session.credentials = creds  # in-memory only; consumed by pre-login + the `login` tool
     session.email_account = email_account  # in-memory only; consumed by the email-2FA tool
     yield _emit({"type": "run_started", "thread_id": thread_id, "url": url})
-    await session.start()
-    # Expose the live page to the /live MJPEG endpoint. Store the owning org alongside the
-    # session so /live authorizes against the SAME registry it reads frames from (no fail-open).
-    LIVE_SESSIONS[thread_id] = (org_id, session)
     try:
+        await session.start()
+        if session._steel is not None:
+            try:
+                await run_store.set_steel_session_id(thread_id, session._steel.id)
+            except Exception as exc:
+                log.warning("run %s: set_steel_session_id failed: %s", thread_id[:8], exc)
+            yield _emit({"type": "live_view", "url": f"{session.steel_debug_url}?interactive=false"})
+        # Expose the live page to the /live MJPEG endpoint. Store the owning org alongside the
+        # session so /live authorizes against the SAME registry it reads frames from (no fail-open).
+        LIVE_SESSIONS[thread_id] = (org_id, session)
         login_status: str | None = None
         if creds:
             login_status = await _login(session, url, settings)
