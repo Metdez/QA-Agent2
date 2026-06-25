@@ -1,0 +1,34 @@
+# Agent Index — qa-agent master space
+
+> **Front door. Read this first, every session.** It routes you to the codebase
+> map, known decisions/gotchas, and the design record so you don't re-discover
+> what's already known. How to read/write/maintain this space: root `CLAUDE.md`
+> → "Agent master space". Navigation only — no content lives here.
+
+## Maps — where code lives
+
+- [maps/qa-agent.md](maps/qa-agent.md) — this codebase: lifecycle, module index, snapshot/ref system, artifacts
+- [maps/agent-roster.md](maps/agent-roster.md) — which specialist subagent to dispatch for which work, + the context to hand it
+
+## Status
+
+- [status.md](status.md) — living project status, deploy state, open work
+
+## Knowledge — decisions, gotchas, lessons, conventions
+
+| Atom | Type | What |
+|------|------|------|
+| [run-id-is-thread-id](knowledge/run-id-is-thread-id.md) | convention | one run_id == thread_id == queue key == store key == artifact dir |
+| [no-multi-worker](knowledge/no-multi-worker.md) | decision | workers=1; live state in in-process `_QUEUES` |
+| [supabase-events-replay](knowledge/supabase-events-replay.md) | gotcha | events.jsonl uploaded whole at finish; `append_event` no-op on Supabase |
+| [ephemeral-fs](knowledge/ephemeral-fs.md) | gotcha | `.runs/` wiped on redeploy; records/artifacts survive via Supabase |
+| [playwright-noble-image](knowledge/playwright-noble-image.md) | gotcha | base image must be noble/py3.12; jammy's 3.10 breaks deepagents |
+| [login-deterministic](knowledge/login-deterministic.md) | decision | login is Python state machine; creds/OTP never sent to the LLM |
+| [auth-state-from-page-truth](knowledge/auth-state-from-page-truth.md) | gotcha | "authed?" comes from the live page, never the login routine's self-report string |
+| [public-url-open](knowledge/public-url-open.md) | decision | public URL has no auth gate by explicit decision; seam exists |
+| [finally-publish-order](knowledge/finally-publish-order.md) | lesson | runner persists in `finally`; emits `run_finished` before events.jsonl |
+| [dispatch-handoff](knowledge/dispatch-handoff.md) | convention | hand a dispatched subagent the master-space paths it needs — it starts blank |
+
+## Design record (history) → docs/
+
+- Specs: [../docs/superpowers/specs/](../docs/superpowers/specs/) · Plans: [../docs/superpowers/plans/](../docs/superpowers/plans/) · Logs: [../docs/logs/](../docs/logs/) · Archive: [../docs/archive/](../docs/archive/)

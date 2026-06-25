@@ -2,6 +2,39 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Agent master space (`agent/`)
+
+`agent/INDEX.md` is your front door. **Read it at the start of every session**
+before exploring code — it routes you to the codebase map, known gotchas, and
+past decisions so you don't re-discover what's already known.
+
+**Read:** start at `agent/INDEX.md`, follow the one-line descriptions to the
+maps/atoms relevant to your task. Don't grep the whole repo for something a map
+already answers.
+
+**Dispatch:** before non-trivial or specialist work, check
+`agent/maps/agent-roster.md` — it maps work-types to the right specialist subagent
+and lists the master-space context to hand it (a subagent starts blank, so pass it
+the paths, not the whole files — see `agent/knowledge/dispatch-handoff.md`).
+
+**Write — when you learn something durable, before you finish the task:**
+- New decision, gotcha, lesson, or convention → create `agent/knowledge/<slug>.md`
+  with frontmatter (`name`, `description`, `type`, `updated`) and add one line to
+  `agent/INDEX.md`. Link every new atom to ≥1 related atom with `[[slug]]`.
+- Codebase structure changed → update `agent/maps/qa-agent.md`.
+- Project status/checklist moved → update `agent/status.md`.
+
+**Maintain:**
+- Atom covers 2+ topics or exceeds ~150 lines → split it, relink, update INDEX.
+- A fact is now wrong → fix it and bump `updated:`; if obsolete, delete the file
+  **and** its INDEX line. Never leave a router pointing at a deleted file.
+- After editing `agent/`, run `python3 agent/check_links.py` (must print `OK`).
+
+**Don't** record what the code/git already says, one-off conversation detail, or
+secrets — only what's durable and non-obvious (why a decision was made, a trap to
+avoid). `agent/` = operational knowledge to act now; `docs/` = historical design
+record (specs/plans/logs).
+
 ## Environment
 
 The `.venv` lives at the **workspace root** (one level above this project). All commands below assume you're running from inside `qa-agent/`.
