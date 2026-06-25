@@ -1,10 +1,13 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from langgraph.types import Command
 
 from qa_agent.config import Settings
 from qa_agent.runner import build_input, run_qa, stream_events
+from qa_agent.steering import SteerChannel
 
 FIXTURE = (Path(__file__).resolve().parents[1] / "fixtures" / "sample_app.html").as_uri()
 
@@ -26,6 +29,54 @@ async def test_stream_events_emits_step_and_tool():
     tool_ev = next(e for e in events if e["type"] == "tool")
     assert tool_ev["name"] == "navigate"
     assert "http 200" in tool_ev["output"]
+
+
+class _InterruptThenFinishAgent:
+    """First astream pass interrupts on a click; the resume pass completes normally."""
+    def __init__(self):
+        self.calls = 0
+
+    async def astream(self, agent_input, config=None, stream_mode=None):
+        self.calls += 1
+        if self.calls == 1:
+            hitl = {"action_requests": [{"name": "click",
+                                         "args": {"ref": "s1-e2", "description": "Delete project"}}],
+                    "review_configs": [{"action_name": "click",
+                                        "allowed_decisions": ["approve", "edit", "reject", "respond"]}]}
+            yield {"__interrupt__": (SimpleNamespace(value=hitl),)}
+            return
+        assert isinstance(agent_input, Command)
+        yield {"tools": {"messages": [type("M", (), {"name": "click", "content": "clicked s1-e2"})()]}}
+
+
+async def test_stream_events_pauses_then_resumes_on_decision():
+    ch = SteerChannel(org="o")
+    ch.queue.put_nowait({"type": "approve"})  # decision already waiting
+    events = []
+    async for ev in stream_events(
+        _InterruptThenFinishAgent(), {"messages": "go"}, thread_id="t1",
+        steer_channel=ch, pause_ttl=5.0,
+    ):
+        events.append(ev)
+    kinds = [e["type"] for e in events]
+    assert "awaiting_input" in kinds
+    assert "resumed" in kinds
+    assert any(e["type"] == "tool" and e["name"] == "click" for e in events)
+    awaiting = next(e for e in events if e["type"] == "awaiting_input")
+    assert awaiting["action"]["name"] == "click"
+    assert "approve" in awaiting["allowed_decisions"]
+
+
+async def test_stream_events_times_out_to_reject():
+    ch = SteerChannel(org="o")  # empty queue -> TTL fires
+    events = []
+    async for ev in stream_events(
+        _InterruptThenFinishAgent(), {"messages": "go"}, thread_id="t2",
+        steer_channel=ch, pause_ttl=0.05,
+    ):
+        events.append(ev)
+    assert any(e["type"] == "steer_timeout" for e in events)
+    assert any(e["type"] == "tool" for e in events)  # run continued after default reject
 
 
 @pytest.mark.browser

@@ -1,8 +1,11 @@
+import asyncio
 import json
 import re
 import uuid
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable
+
+from langgraph.types import Command
 
 from qa_agent.agent import build_agent
 from qa_agent.auth import DEFAULT_ORG_ID
@@ -28,6 +31,7 @@ from qa_agent.report.html import render_html
 from qa_agent.report.schema import QAReport
 from qa_agent.net_guard import assert_public_url
 from qa_agent.secrets import Credentials
+from qa_agent.steering import SteerChannel
 
 log = get_logger(__name__)
 
@@ -109,26 +113,79 @@ def _flatten_tool_content(content) -> tuple[str, str | None]:
     return text, (m.group(1) if m else None)
 
 
-async def stream_events(agent, agent_input: dict, thread_id: str) -> AsyncIterator[dict]:
+async def _await_decision(channel: "SteerChannel", ttl: float) -> tuple[dict, bool]:
+    """Wait for a human decision on the channel, bounded by `ttl`. Returns
+    (decision, timed_out). On timeout the fail-safe default rejects the gated action and
+    lets the run continue, so an abandoned pause can't pin the browser/Steel session/slot."""
+    channel.awaiting = True
+    try:
+        decision = await asyncio.wait_for(channel.queue.get(), timeout=ttl)
+        return decision, False
+    except asyncio.TimeoutError:
+        return ({"type": "reject",
+                 "message": "No human response within the pause window; skipped for "
+                            "safety. Continue the run."}, True)
+    finally:
+        channel.awaiting = False
+
+
+async def stream_events(
+    agent, agent_input: dict, thread_id: str,
+    *, steer_channel: "SteerChannel | None" = None, pause_ttl: float = 120.0,
+    redactor: Callable[[str], str] | None = None,
+) -> AsyncIterator[dict]:
     """Consume a compiled graph's update stream and yield UI-friendly events.
+
+    Survives human-in-the-loop interrupts: on an `__interrupt__`, emit `awaiting_input`,
+    wait (TTL-bounded) for a decision on `steer_channel`, emit `resumed`/`steer_timeout`,
+    then resume the SAME graph with Command(resume=...). The loop stays inside this one
+    generator so the run only ends (and `__done__` only fires) at true completion.
 
     Event shapes:
       {"type": "message", "content": str}
       {"type": "tool", "name": str, "output": str, "screenshot": str | None}
+      {"type": "awaiting_input", "action": {"name": str, "description": str}, "allowed_decisions": [str]}
+      {"type": "resumed", "decision": str}
+      {"type": "steer_timeout", "default_decision": str}
     """
     config = {"configurable": {"thread_id": thread_id}}
-    async for chunk in agent.astream(agent_input, config=config, stream_mode="updates"):
-        for node, payload in chunk.items():
-            for msg in (payload or {}).get("messages", []):
-                name = getattr(msg, "name", None)
-                content = getattr(msg, "content", "") or ""
-                if name:  # tool message
-                    text, screenshot = _flatten_tool_content(content)
-                    log.info("tool %s -> %s", name, _snippet(text))
-                    yield {"type": "tool", "name": name, "output": text, "screenshot": screenshot}
-                elif content and isinstance(content, str):
-                    log.info("model: %s", _snippet(content))
-                    yield {"type": "message", "content": content}
+    redact_text = redactor or (lambda s: s)
+    while True:
+        hitl = None
+        async for chunk in agent.astream(agent_input, config=config, stream_mode="updates"):
+            if "__interrupt__" in chunk:
+                hitl = chunk["__interrupt__"][0].value
+                break
+            for node, payload in chunk.items():
+                for msg in (payload or {}).get("messages", []):
+                    name = getattr(msg, "name", None)
+                    content = getattr(msg, "content", "") or ""
+                    if name:  # tool message
+                        text, screenshot = _flatten_tool_content(content)
+                        log.info("tool %s -> %s", name, _snippet(text))
+                        yield {"type": "tool", "name": name, "output": text, "screenshot": screenshot}
+                    elif content and isinstance(content, str):
+                        log.info("model: %s", _snippet(content))
+                        yield {"type": "message", "content": content}
+        if hitl is None:
+            return  # graph completed normally
+        action = hitl["action_requests"][0]
+        allowed = hitl["review_configs"][0]["allowed_decisions"]
+        yield {
+            "type": "awaiting_input",
+            "action": {"name": action["name"],
+                       "description": redact_text(action.get("args", {}).get("description", ""))},
+            "allowed_decisions": list(allowed),
+        }
+        if steer_channel is None:
+            decision, timed_out = {"type": "approve"}, False  # no channel: don't hang
+        else:
+            decision, timed_out = await _await_decision(steer_channel, pause_ttl)
+        if timed_out:
+            yield {"type": "steer_timeout", "default_decision": decision["type"]}
+        else:
+            yield {"type": "resumed", "decision": decision["type"]}
+        agent_input = Command(resume={"decisions": [decision]})
 
 
 def build_input(
