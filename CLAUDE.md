@@ -69,7 +69,7 @@ PYTHONPATH=src ../.venv/bin/python -m uvicorn qa_agent.server.app:app --port 876
 - **Single worker only** (`workers=1`). Live-run state is held in an in-process `_QUEUES` dict; multiple Uvicorn workers would each get a separate copy and `/events` would silently miss runs.
 - The filesystem is **ephemeral** — `.runs/` is wiped on redeploy. Run *records* and *artifacts* now survive via Supabase (below); the local `.runs/` dir is just the working copy.
 
-**Persistence is wired** (env-gated). When `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` are set, runs persist to Supabase Postgres (`runs`, `org_context` tables) + a private Storage bucket `qa-artifacts`; otherwise the app falls back to the local filesystem store (default, used by tests). Required Railway env: `OPENROUTER`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY`.
+**Persistence is wired** (env-gated). When `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` are set, runs persist to Supabase Postgres (`runs`, `org_context`, `features` tables) + a private Storage bucket `qa-artifacts`; otherwise the app falls back to the local filesystem store (default, used by tests). The `features` table holds domain-aware memory (per-domain feature registry, keyed org_id/host/name; populated from each run's test cases). Required Railway env: `OPENROUTER`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY`.
 
 **Deploy steps**: `supabase db push` (applies `supabase/migrations/`), create the private `qa-artifacts` bucket (MIME-restricted: png/json/html/text) in Studio, set the Railway env vars, then `railway up`. Healthcheck is `GET /health`.
 

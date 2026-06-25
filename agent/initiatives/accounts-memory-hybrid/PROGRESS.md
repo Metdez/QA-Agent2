@@ -5,13 +5,9 @@
 
 ## ▶ Resume here (next action)
 
-**Accounts CODE-COMPLETE + reviewed + BACKEND E2E-VERIFIED against the live Supabase
-project.** Backend ops done by me; only two human-gated items remain:
-1. **Live BROWSER E2E** — signup → email-confirm click → login → password-reset email →
-   demo-upsell → history, in a real browser (needs a human + email inbox; signup requires
-   email confirmation, `mailer_autoconfirm=false`).
-2. **Merge decision** (Zack) — branch `feature/user-accounts` → main, then `railway up`.
-Then sub-project 2 (Domain-Aware Memory): spec → plan → build.
+**Accounts merged to main.** **Domain-Aware Memory CODE-COMPLETE** on `feature/domain-memory`;
+Supabase migration `20260625140000_features.sql` applied to live project. Then sub-project 3
+(Hybrid Execution): de-risk spike (can the agent emit a replayable .spec.ts?) → spec → plan → build.
 
 **Done in T8 ops:** local `.env` populated from Railway (URL/anon/service-role); Supabase
 Auth `uri_allow_list` + `site_url` set (localhost + Railway); confirmed Railway prod has
@@ -27,17 +23,19 @@ when reading suite output; baseline is "2 failed, rest pass".
 
 ## Current phase
 
-**Sub-project 1 (User Accounts) — code-complete, reviewed, backend E2E-verified** on
-branch `feature/user-accounts`. Awaiting human browser-E2E + merge decision.
+**Sub-project 2 (Domain-Aware Memory) — code-complete** on branch `feature/domain-memory`.
+Feature registry: per-domain `(org_id, host, name)` keyed on test-case verdicts; read
+endpoints authed-only. Supabase `features` table + migration applied. Ready for sub-project 3
+de-risk spike.
 
 ## Sub-project status
 
 - [x] **1. User Accounts** — spec written
 - [x] **1. User Accounts** — plan written
-- [ ] **1. User Accounts** — built + tested + merged
-- [ ] **2. Domain-Aware Memory** — spec
-- [ ] **2. Domain-Aware Memory** — plan
-- [ ] **2. Domain-Aware Memory** — built
+- [x] **1. User Accounts** — built + tested + merged
+- [x] **2. Domain-Aware Memory** — spec
+- [x] **2. Domain-Aware Memory** — plan
+- [x] **2. Domain-Aware Memory** — built
 - [ ] **3. Hybrid Execution** — de-risk spike (can the agent emit a replayable .spec.ts?)
 - [ ] **3. Hybrid Execution** — spec
 - [ ] **3. Hybrid Execution** — plan
@@ -91,3 +89,9 @@ Plan: [../../../docs/superpowers/plans/2026-06-25-user-accounts.md](../../../doc
   Supabase redirect allow-list + site_url. **Backend E2E vs a real ES256 token: `/runs` 200
   (Bearer + cookie), 401 (anon + garbage); throwaway user cleaned up.** Corrected all docs
   HS256→JWKS. 206 pass. Remaining: human browser E2E + merge.
+- **2026-06-25** — **Domain-Aware Memory (sub-project 2) built and documented.** Feature
+  registry with per-domain feature memory (org_id, host, name) keyed on test-case verdicts
+  (passing/failing/blocked). Supabase `features` table + migration applied; local store
+  `_features.json`. Domains derived from `runs` (no schema change). Read endpoints
+  `/domains` + `/domains/{host}/features` authed-only. Recorded in knowledge/feature-registry.md
+  + agent/maps/qa-agent.md + updated initiative status. Ready for sub-project 3 de-risk.

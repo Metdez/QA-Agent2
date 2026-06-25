@@ -3,17 +3,18 @@
 > Living project status. Update when the current focus or checklist moves.
 > Codebase map: [maps/qa-agent.md](maps/qa-agent.md) · Front door: [INDEX.md](INDEX.md).
 
-**Last updated:** 2026-06-25 · **Branch:** `feature/user-accounts`
+**Last updated:** 2026-06-25 · **Branch:** `feature/domain-memory`
 
 ## Where we are
 
 Core agent is **built and tested** (snapshot→plan→act→verify loop, 11 browser tools,
 deterministic login + email-2FA, structured `QAReport`, FastAPI SSE live view).
 Persistence is **live** (records/artifacts via Supabase; FS fallback for local/test).
-Current focus: **User accounts** — Supabase Auth + demo lane built on `feature/user-accounts`
-(code complete; live verification + dashboard/Railway env config pending). `current_org()`
-now verifies a Supabase JWT (header or cookie) or falls back to demo; `require_user()`
-gates authed routes; anonymous `POST /run` stays open, rate-limited per IP.
+User accounts (Supabase Auth + demo lane) **merged to main**. Current focus: **Domain-Aware
+Memory** — feature registry built on `feature/domain-memory` (code complete; Supabase
+migration applied). Each run upserts its tested flows into a per-domain registry keyed
+`(org_id, host, name)` with status from test-case verdicts. Domains are derived from `runs`
+rows (no schema change). Read endpoints (`/domains`, `/domains/{host}/features`) authed-only.
 
 ## Deploy state
 

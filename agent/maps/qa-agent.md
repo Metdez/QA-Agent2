@@ -56,7 +56,14 @@ POST /run  →  dispatcher.enqueue(run_qa())  →  GET /events/{run_id} (read-th
 | `obs.py` | Logging (stderr + rotating file + per-run file) + LangSmith tracing |
 | `secrets.py` | `Credentials`; `redact()` strips passwords/username/mailbox pw |
 | `prompts.py` | `QA_SYSTEM_PROMPT` — the agent's behavioral spec |
+| `urls.py` | `normalize_host()` — domain extraction for feature registry (see [[feature-registry]]) |
 | `live.py` | (untracked WIP) live-view helper |
+
+## Feature registry (domain-aware memory)
+
+Each run upserts its tested flows into a **per-domain feature registry** (see
+[[feature-registry]]). `RunStore` now supports: `upsert_features()`, `list_domains()`,
+`list_features()`. Both local and Supabase backends handle storage and retrieval.
 
 ## Snapshot / ref system
 

@@ -81,3 +81,11 @@ A `playwright/` clone at the project root ships Playwright's official plan/gener
 agents (see CONTEXT.md). They emit stable locators via the Playwright MCP — directly
 solving the ephemeral-ref problem. **Lead, not yet decided:** adopt this trio vs extend
 our DeepAgents loop. Decide in the sub-project-3 de-risk spike before its spec.
+
+## D13 — Memory: domains derived from runs; features table keyed (org_id,host,name) (2026-06-25)
+Domain-Aware Memory (sub-project 2). The registry is a `features` table keyed `(org_id,
+host, name)` with status from test-case verdicts (passing/failing/blocked; Skipped not
+logged). Each run upserts in `finally` via `_log_features()` — best-effort, never breaks
+a run. Domains are **derived** by grouping the org's `runs` rows by `normalize_host(url)`
+— NO `runs` table change; only `features` is new. Read endpoints authed-only. This lays
+the foundation for sub-project 3 (Hybrid Execution): new-vs-known routing over the registry.
