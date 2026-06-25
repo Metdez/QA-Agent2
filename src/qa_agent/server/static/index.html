@@ -334,6 +334,7 @@
         if (!supabase_url || !supabase_anon_key) return;
         supabase = window.supabase.createClient(supabase_url, supabase_anon_key);
         supabase.auth.onAuthStateChange((event, session) => {
+          syncAuthCookie(session);
           authState = session ? 'authed' : 'demo';
           renderHeader(session);
           if (session) {
@@ -350,6 +351,19 @@
         // onAuthStateChange fires synchronously from localStorage on load
         handleResetFragment();
       } catch (e) { /* /config missing or network error; run as demo-only */ }
+    }
+
+    // Mirror access token into a same-origin cookie so EventSource/<img>/iframe
+    // (which can't send Authorization headers) authenticate. Cleared on sign-out.
+    function syncAuthCookie(session) {
+      const secure = location.protocol === 'https:' ? '; Secure' : '';
+      if (session && session.access_token) {
+        // ponytail: Lax = sent on same-site requests; not HttpOnly because JS must set it
+        // (token already lives in localStorage). max-age matches Supabase default session TTL.
+        document.cookie = `access_token=${session.access_token}; path=/; SameSite=Lax; max-age=3600${secure}`;
+      } else {
+        document.cookie = `access_token=; path=/; SameSite=Lax; max-age=0${secure}`;
+      }
     }
 
     // Returns auth headers; never caches the token (getSession auto-refreshes)
@@ -555,8 +569,8 @@
         const ts = run.created_at
           ? new Date(run.created_at).toLocaleString(undefined, { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' })
           : '';
-        return '<div class="history-item" data-tid="' + esc(run.run_id || run.id) + '">' +
-          '<span class="hi-url">' + esc(run.url || run.run_id || '') + '</span>' +
+        return '<div class="history-item" data-tid="' + esc(run.id) + '">' +
+          '<span class="hi-url">' + esc(run.url || run.id || '') + '</span>' +
           '<span class="hi-status ' + statusClass + '">' + esc(run.status || '') + '</span>' +
           '<span class="hi-time">' + esc(ts) + '</span>' +
           '</div>';
@@ -760,9 +774,10 @@
 
       async function sendSteer(decision) {
         const message = document.getElementById('steer-msg').value;
+        const hdrs = await authHeaders();
         await fetch('/steer/' + run_id, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...hdrs },
           body: JSON.stringify({ decision, message }),
         });
         document.getElementById('steer-panel').style.display = 'none';
@@ -775,9 +790,10 @@
         const ta = document.getElementById('steer-input');
         const text = ta.value.trim();
         if (!text) return;
+        const hdrs = await authHeaders();
         await fetch('/steer/' + run_id + '/message', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...hdrs },
           body: JSON.stringify({ text }),
         });
         ta.value = '';
