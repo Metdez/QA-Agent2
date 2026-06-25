@@ -31,3 +31,12 @@ async def test_agent_builds_with_browser_tools(tmp_path, monkeypatch):
         assert agent is not None  # compiled graph
     finally:
         await session.stop()
+
+
+def test_steer_predicate_gates_only_risky_clicks():
+    from qa_agent.agent import _should_gate_click
+    from types import SimpleNamespace
+    risky = SimpleNamespace(tool_call={"name": "click", "args": {"description": "Delete project"}})
+    safe = SimpleNamespace(tool_call={"name": "click", "args": {"description": "Open builder"}})
+    assert _should_gate_click(risky) is True
+    assert _should_gate_click(safe) is False
