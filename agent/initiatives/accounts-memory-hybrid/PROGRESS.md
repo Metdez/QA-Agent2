@@ -3,6 +3,12 @@
 > Where the initiative stands. Tick tasks as completed; append a dated line to the
 > log for every meaningful step. See [README.md](README.md) for the big picture.
 
+## ▶ Resume here (next action)
+
+**Awaiting Zack's pick of execution mode (DECISIONS D9): subagent-driven vs inline
+batch.** Once chosen, start Accounts **plan task T1** (Settings: `SUPABASE_JWT_SECRET`
++ demo-limit knobs). Working branch: `feature/user-accounts`.
+
 ## Current phase
 
 **Sub-project 1 (User Accounts) — implementation not yet started.** Spec + plan

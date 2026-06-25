@@ -1,9 +1,11 @@
 # Initiative — Accounts · Memory · Hybrid Testing
 
-> **Living context hub** for the PRD "Persistent Memory, Hybrid Testing & User
-> Accounts." Front door for anyone (human or agent) picking up this work.
-> **Keep these 4 files current as we go** — they are the working memory of the
-> initiative, distinct from the frozen spec/plan docs they link to.
+> **Living context hub — the canonical context for this project's work.**
+> Covers the PRD "Persistent Memory, Hybrid Testing & User Accounts." Read these 4
+> files (README → PROGRESS → DECISIONS → CONTEXT) to get fully oriented on what we're
+> building and exactly where we are — without re-reading the chat history.
+> **Keep them current as we go;** they are the working memory of the initiative,
+> distinct from the frozen spec/plan docs they link to.
 
 ## What we're building
 
