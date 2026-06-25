@@ -220,9 +220,15 @@ async def steer(run_id: str, body: SteerBody, org: str = Depends(current_org)) -
         raise HTTPException(status_code=404)
     if not ch.awaiting:
         raise HTTPException(status_code=409, detail="run is not awaiting input")
+    # Consume the awaiting slot in the same event-loop turn as the guard so a second
+    # concurrent POST 409s instead of queueing a stray decision that would misdirect a
+    # later gated action. Restore it on bad input — the run is still paused. (The runner's
+    # finally still resets the flag on the timeout path, where no POST ever fires.)
+    ch.awaiting = False
     try:
         decision = build_decision(body.decision, body.message, body.edited_args)
     except ValueError as exc:
+        ch.awaiting = True
         raise HTTPException(status_code=400, detail=str(exc))
     ch.queue.put_nowait(decision)
     return {"ok": True}

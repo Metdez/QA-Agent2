@@ -115,5 +115,20 @@ def test_steer_delivers_decision_when_awaiting(client):
         r = client.post("/steer/r-go", json={"decision": "respond", "message": "go to checkout"})
         assert r.status_code == 200
         assert ch.queue.get_nowait() == {"type": "respond", "message": "go to checkout"}
+        assert ch.awaiting is False  # slot consumed -> a second concurrent POST would 409
     finally:
         STEER_CHANNELS.pop("r-go", None)
+
+
+def test_steer_400_on_unknown_decision(client):
+    from qa_agent.auth import DEFAULT_ORG_ID
+    from qa_agent.steering import SteerChannel, STEER_CHANNELS
+    ch = SteerChannel(DEFAULT_ORG_ID)
+    ch.awaiting = True
+    STEER_CHANNELS["r-bad"] = ch
+    try:
+        r = client.post("/steer/r-bad", json={"decision": "nuke"})
+        assert r.status_code == 400
+        assert ch.awaiting is True  # restored on bad input -> run stays paused for a retry
+    finally:
+        STEER_CHANNELS.pop("r-bad", None)
