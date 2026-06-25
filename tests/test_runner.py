@@ -421,3 +421,63 @@ async def test_published_events_jsonl_includes_run_finished(tmp_path):
 
     assert "events.jsonl" in captured
     assert b"run_finished" in captured["events.jsonl"]
+
+
+async def test_report_html_published_before_run_finished(tmp_path):
+    """report.html must reach the store BEFORE run_finished is emitted. run_finished reveals the
+    report link, and /report falls back to a screenshot-less re-render when report.html is not yet
+    uploaded — the "images missing in the report" race on the Supabase store. events.jsonl is the
+    inverse: it must be uploaded AFTER run_finished (so the replayed snapshot contains it)."""
+    from qa_agent.config import Settings
+    from qa_agent.store.local import LocalContextStore
+    from qa_agent.auth import DEFAULT_ORG_ID
+    import qa_agent.runner as runner
+    import pytest as _pytest
+
+    order: list[str] = []  # interleaved log of uploads + the run_finished yield
+
+    class SpyRunStore:
+        async def create_run(self, rec): ...
+        async def finish_run(self, run_id, *, status, report): ...
+        async def save_artifact(self, org_id, run_id, name, data, content_type):
+            order.append(f"artifact:{name}")
+
+    ctx_store = LocalContextStore(tmp_path / "ctx")
+    settings = Settings(artifacts_dir=tmp_path, headless=True)
+
+    _REPORT_JSON = (
+        '{"url":"https://example.com/x","environment":"browser","summary":"s",'
+        '"passed":0,"total":0,"test_cases":[],"defects":[],"coverage_gaps":[]}'
+    )
+
+    async def fake_stream(agent, agent_input, thread_id, **kwargs):
+        # Emit a valid QAReport so report.json + report.html actually get written/published.
+        yield {"type": "message", "content": _REPORT_JSON}
+
+    class _Sess:
+        def __init__(self):
+            self.page = type("P", (), {"url": "https://example.com/x"})()
+            self.credentials = None
+            self.email_account = None
+            self._steel = None
+        async def start(self): ...
+        async def stop(self): ...
+
+    mp = _pytest.MonkeyPatch()
+    mp.setattr(runner, "stream_events", fake_stream)
+    mp.setattr(runner, "BrowserSession", lambda **k: _Sess())
+    try:
+        async for ev in runner.run_qa(
+            "https://example.com/x", None, None, settings,
+            agent_factory=lambda s, st: object(),
+            run_store=SpyRunStore(), context_store=ctx_store, org_id=DEFAULT_ORG_ID):
+            if ev.get("type") == "run_finished":
+                order.append("run_finished")
+    finally:
+        mp.undo()
+
+    assert "artifact:report.html" in order, order
+    assert "run_finished" in order, order
+    assert order.index("artifact:report.html") < order.index("run_finished"), order
+    # events.jsonl is deferred until after the terminal event
+    assert order.index("artifact:events.jsonl") > order.index("run_finished"), order

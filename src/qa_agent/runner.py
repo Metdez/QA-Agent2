@@ -429,18 +429,32 @@ async def run_qa(
         except Exception as exc:
             log.warning("run %s: finish_run failed: %s", thread_id[:8], exc)
         log.info("run %s finished — evidence in %s", thread_id[:8], run_dir)
-        # Emit run_finished BEFORE publishing so the uploaded events.jsonl includes it. The local
-        # store reads the live on-disk file (always current), but the Supabase store serves the
-        # snapshot uploaded below — so the terminal event must be written before that upload, or
-        # a replayed stream is missing run_finished and the UI never reveals the report links.
+
+        async def _publish(f: Path) -> None:
+            try:
+                await run_store.save_artifact(
+                    org_id, thread_id, f.name, f.read_bytes(), _CONTENT_TYPES[f.suffix])
+            except Exception as exc:
+                log.warning("run %s: save_artifact %s failed: %s", thread_id[:8], f.name, exc)
+
+        # Publish the run's evidence (.png/.json/.html/.jsonl). Skip the run store's own meta file
+        # (run.json) — it lives in run_dir for the local store and is not an artifact.
+        artifacts = [f for f in sorted(run_dir.iterdir())
+                     if f.is_file() and f.name != _META and f.suffix in _CONTENT_TYPES]
+        # Two-phase publish around run_finished. The report (+ its embedded screenshots) MUST land
+        # in the store BEFORE the UI is told the run finished: run_finished reveals the report link,
+        # and /report falls back to a screenshot-less re-render if report.html is not yet uploaded
+        # (the "images missing in the report" race on the Supabase store). Deferred to AFTER:
+        #   - events.jsonl — the Supabase store serves the uploaded snapshot, which must include the
+        #     terminal run_finished event (local store reads the live file, so it's unaffected);
+        #   - the recording — large + lazy-loaded by the player, so uploading it first would only
+        #     stall the finish signal behind a multi-MB transfer.
+        _DEFER = {"events.jsonl", RECORDING_NAME}
+        for f in artifacts:
+            if f.name not in _DEFER:
+                await _publish(f)
         yield _emit({"type": "run_finished", "thread_id": thread_id})
-        for f in sorted(run_dir.iterdir()):
-            # Publish the run's evidence (.png/.json/.html/.jsonl). Skip the run store's own
-            # meta file (run.json) — it lives in run_dir for the local store and is not an artifact.
-            if f.is_file() and f.name != _META and f.suffix in _CONTENT_TYPES:
-                try:
-                    await run_store.save_artifact(
-                        org_id, thread_id, f.name, f.read_bytes(), _CONTENT_TYPES[f.suffix])
-                except Exception as exc:
-                    log.warning("run %s: save_artifact %s failed: %s", thread_id[:8], f.name, exc)
+        for f in artifacts:
+            if f.name in _DEFER:
+                await _publish(f)
         remove_run_log_file(run_handler)
