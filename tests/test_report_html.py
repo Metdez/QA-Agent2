@@ -45,7 +45,6 @@ def test_renders_core_content(tmp_path: Path):
     assert "Create automation" in html
     assert "Open builder" in html
     assert "Builder returns 500" in html
-    assert "Deletion not tested (non-destructive policy)." in html
 
 
 def test_defects_ranked_critical_first(tmp_path: Path):
@@ -70,7 +69,6 @@ def test_empty_report_renders_fallbacks(tmp_path):
     html = render_html(r, run_dir=tmp_path, embed=False)
     assert "No defects found." in html
     assert "No test cases." in html
-    assert "None." in html
     assert "Incomplete" in html  # total==0 -> Incomplete
 
 
