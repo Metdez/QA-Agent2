@@ -104,15 +104,22 @@ class LocalRunStore:
         recs.sort(key=lambda r: r.created_at or _now(), reverse=True)
         return recs[:limit]
 
-    async def sweep_orphans(self) -> int:
+    async def sweep_orphans(self, *, steel_api_key: str = "", steel_api_base: str = "") -> int:
+        orphaned_sids: list[str] = []
         n = 0
         for p in self.root.iterdir():
             if not p.is_dir():
                 continue
             rec = self._read_meta(p.name)
             if rec and rec.status == "running":
+                if steel_api_key and rec.steel_session_id:
+                    orphaned_sids.append(rec.steel_session_id)
                 await self.finish_run(rec.id, status="error", report=None)
                 n += 1
+        if steel_api_key:
+            from qa_agent.browser import steel  # ponytail: lazy to avoid import cycle
+            for sid in orphaned_sids:
+                await steel.release_session(sid, api_key=steel_api_key, base=steel_api_base)
         return n
 
     async def append_event(self, run_id: str, event: dict) -> None:

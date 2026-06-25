@@ -37,7 +37,7 @@ async def lifespan(app: FastAPI):
     app.state.context_store = ctx_store
     app.state.dispatcher = LocalDispatcher(max_concurrent=settings.max_concurrent_runs)
     app.state.store_kind = "supabase" if settings.use_supabase else "local"
-    n = await run_store.sweep_orphans()
+    n = await run_store.sweep_orphans(steel_api_key=settings.steel_api_key, steel_api_base=settings.steel_api_base)
     if n:
         _log.info("swept %d orphaned runs", n)
     yield

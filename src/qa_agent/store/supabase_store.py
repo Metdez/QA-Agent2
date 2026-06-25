@@ -116,14 +116,29 @@ class SupabaseRunStore:
         )
         return [_row_to_record(d) for d in r.data]
 
-    async def sweep_orphans(self) -> int:
+    async def sweep_orphans(self, *, steel_api_key: str = "", steel_api_base: str = "") -> int:
         r = await self._run(
+            lambda: self._c.table("runs")
+            .select("steel_session_id")
+            .eq("status", "running")
+            .execute()
+        )
+        orphaned_sids = [
+            row["steel_session_id"]
+            for row in (r.data or [])
+            if row.get("steel_session_id") and steel_api_key
+        ]
+        upd = await self._run(
             lambda: self._c.table("runs")
             .update({"status": "error"})
             .eq("status", "running")
             .execute()
         )
-        return len(r.data or [])
+        if steel_api_key:
+            from qa_agent.browser import steel  # ponytail: lazy to avoid import cycle
+            for sid in orphaned_sids:
+                await steel.release_session(sid, api_key=steel_api_key, base=steel_api_base)
+        return len(upd.data or [])
 
     async def set_steel_session_id(self, run_id: str, steel_session_id: str) -> None:
         await self._run(
