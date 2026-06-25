@@ -593,7 +593,10 @@
     const steelEl  = document.getElementById('steelview');
 
     // Start/stop the live MJPEG browser view. Clearing src closes the streaming connection.
-    function startLive(id) { liveEl.src = '/live/' + id; liveEl.style.display = 'block'; }
+    async function startLive(id) {
+      if (supabase) { const { data } = await supabase.auth.getSession(); syncAuthCookie(data.session); }
+      liveEl.src = '/live/' + id; liveEl.style.display = 'block';
+    }
     function stopLive() { liveEl.src = ''; liveEl.style.display = 'none'; }
     // Steel runs: swap the MJPEG img for Steel's smooth WebRTC viewer iframe.
     function showSteel(url) { stopLive(); steelEl.src = url; steelEl.style.display = 'block'; }
@@ -607,7 +610,8 @@
     const reportLogs = document.getElementById('report-logs');
     const reportDl   = document.getElementById('report-dl');
 
-    function showReport(tid) {
+    async function showReport(tid) {
+      if (supabase) { const { data } = await supabase.auth.getSession(); syncAuthCookie(data.session); }
       reportLogs.innerHTML = logEl.innerHTML || '<div class="ev">(no log events captured)</div>';
       reportFrame.src = '/report/' + tid;
       reportDl.href = '/report/' + tid + '/download';
