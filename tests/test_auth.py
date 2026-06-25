@@ -4,7 +4,16 @@ from uuid import UUID
 import jwt
 import pytest
 
-from qa_agent.auth import DEFAULT_ORG_ID, current_org, verify_supabase_token
+from fastapi import HTTPException
+
+from qa_agent.auth import (
+    DEFAULT_ORG_ID,
+    DEMO_ORG_ID,
+    current_org,
+    require_user,
+    verify_supabase_token,
+)
+from qa_agent.config import get_settings
 
 _SECRET = "test-secret"
 
@@ -41,3 +50,30 @@ def test_verify_none_when_no_secret():
 
 def test_verify_none_on_garbage():
     assert verify_supabase_token("not.a.jwt", _SECRET) is None
+
+
+async def test_current_org_anonymous_without_header():
+    assert await current_org(None) == DEMO_ORG_ID
+
+
+async def test_current_org_anonymous_on_garbage_header():
+    assert await current_org("Bearer not.a.jwt") == DEMO_ORG_ID
+
+
+async def test_current_org_returns_uid_for_valid_token(monkeypatch):
+    monkeypatch.setenv("SUPABASE_JWT_SECRET", _SECRET)
+    get_settings.cache_clear()
+    try:
+        assert await current_org(f"Bearer {_token(sub='abc')}") == "abc"
+    finally:
+        get_settings.cache_clear()
+
+
+async def test_require_user_blocks_demo():
+    with pytest.raises(HTTPException) as e:
+        await require_user(DEMO_ORG_ID)
+    assert e.value.status_code == 401
+
+
+async def test_require_user_passes_uid():
+    assert await require_user("abc") == "abc"
