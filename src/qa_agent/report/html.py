@@ -351,7 +351,6 @@ def render_html(report: QAReport, *, run_dir: Path, embed: bool) -> str:
   <div class="env">{_esc(report.environment)}</div>
   <p class="summary">{_esc(report.summary)}</p>
 </header>
-<section><h2>Defects</h2>{defects or '<p class="empty">No defects found.</p>'}</section>
 <section><h2>Test cases</h2>
   <div class="filters">
     <button data-filter="all" aria-pressed="true">All</button>
@@ -363,6 +362,7 @@ def render_html(report: QAReport, *, run_dir: Path, embed: bool) -> str:
   {cases or '<p class="empty">No test cases.</p>'}
 </section>
 <section><h2>Coverage gaps</h2><ul>{gaps or '<li class="empty">None.</li>'}</ul></section>
+<section><h2>Defects</h2>{defects or '<p class="empty">No defects found.</p>'}</section>
 <div id="lightbox"><img alt="screenshot enlarged"></div>
 <script>{_JS}</script>
 </body></html>"""

@@ -108,12 +108,20 @@
   <div id="status-bar"></div>
   <div id="report-links" style="margin-top:.75rem"></div>
 
+  <img id="live" alt="live browser view"
+       style="display:none;width:100%;margin-top:.9rem;border:1px solid #e5e7eb;border-radius:8px" />
+
   <div id="log"></div>
 
   <script>
     const logEl = document.getElementById('log');
     const statusBar = document.getElementById('status-bar');
     const goBtn = document.getElementById('go');
+    const liveEl = document.getElementById('live');
+
+    // Start/stop the live MJPEG browser view. Clearing src closes the streaming connection.
+    function startLive(id) { liveEl.src = '/live/' + id; liveEl.style.display = 'block'; }
+    function stopLive() { liveEl.src = ''; liveEl.style.display = 'none'; }
 
     const ctxEl = document.getElementById('master_context');
     const ctxStatus = document.getElementById('context-status');
@@ -250,6 +258,7 @@
       }
 
       statusBar.textContent = 'Run ' + run_id.slice(0, 8) + ' in progress…';
+      startLive(run_id);
 
       const es = new EventSource('/events/' + run_id);
       es.onmessage = (e) => {
@@ -257,6 +266,7 @@
         add(ev);
         if (ev.type === 'run_finished') {
           es.close();
+          stopLive();
           goBtn.disabled = false;
           statusBar.textContent = 'Run ' + run_id.slice(0, 8) + ' finished.';
           // Report routes are keyed by the run id. The runner now reuses the /run run_id as its
@@ -277,6 +287,7 @@
       };
       es.onerror = () => {
         es.close();
+        stopLive();
         goBtn.disabled = false;
         statusBar.textContent = 'Connection lost.';
       };

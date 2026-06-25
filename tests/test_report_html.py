@@ -53,6 +53,11 @@ def test_defects_ranked_critical_first(tmp_path: Path):
     assert html.index("Builder returns 500") < html.index("Minor copy typo")
 
 
+def test_defects_render_after_test_cases(tmp_path: Path):
+    html = render_html(_report(), run_dir=tmp_path, embed=False)
+    assert html.index("<h2>Test cases</h2>") < html.index("<h2>Defects</h2>")
+
+
 def test_overall_status_is_fail_when_a_flow_fails(tmp_path: Path):
     html = render_html(_report(), run_dir=tmp_path, embed=False)
     head = html[: html.find("Open builder")]

@@ -22,13 +22,13 @@ def render_markdown(report: QAReport) -> str:
             lines.append(f"- evidence: {', '.join(tc.evidence)}")
         lines.append("")
 
+    lines.append("## Coverage gaps")
+    for g in report.coverage_gaps:
+        lines.append(f"- {g}")
+    lines.append("")
+
     lines.append("## Defects (ranked)")
     for d in sorted(report.defects, key=lambda d: SEVERITY_ORDER[d.severity]):
         ev = f" (evidence: {', '.join(d.evidence)})" if d.evidence else ""
         lines.append(f"- **[{d.severity.value}] {d.title}** — {d.description}{ev}")
-    lines.append("")
-
-    lines.append("## Coverage gaps")
-    for g in report.coverage_gaps:
-        lines.append(f"- {g}")
     return "\n".join(lines)

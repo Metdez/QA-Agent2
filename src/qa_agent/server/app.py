@@ -7,7 +7,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import (
+    FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
@@ -16,6 +18,7 @@ from qa_agent.auth import current_org
 from qa_agent.config import Settings, get_settings
 from qa_agent.dispatcher import LocalDispatcher
 from qa_agent.inbox import EmailAccount
+from qa_agent.live import LIVE_SESSIONS, mjpeg_chunk
 from qa_agent.runner import run_qa  # patched in tests
 from qa_agent.report.html import render_html
 from qa_agent.report.schema import QAReport
@@ -73,6 +76,9 @@ app.mount("/static", StaticFiles(directory=str(_STATIC)), name="static")
 
 # run_id -> (owning_org, asyncio.Queue) — org stored so /events can reject foreign callers
 _QUEUES: dict[str, tuple[str, asyncio.Queue]] = {}
+
+_LIVE_FPS = 4         # MJPEG frame rate for the live browser view
+_LIVE_WAIT_S = 20.0   # seconds to wait for a dispatched run's browser to register before giving up
 
 class ContextBody(BaseModel):
     context: str
@@ -196,6 +202,45 @@ async def events(
             yield {"data": json.dumps(ev)}
 
     return EventSourceResponse(_gen())
+
+
+@app.get("/live/{run_id}")
+async def live(run_id: str, org: str = Depends(current_org)) -> StreamingResponse:
+    """Live MJPEG view of a run's browser. Frames are read straight off the live Playwright page
+    and streamed as multipart/x-mixed-replace — rendered by a plain <img src>. Watch-only, and
+    never persisted (unlike events.jsonl). 404 only on a foreign run; otherwise the stream waits
+    briefly for the browser to boot, then ends when the run tears down."""
+    reg = LIVE_SESSIONS.get(run_id)
+    if reg is not None and reg[0] != org:  # IDOR: only the owning org may watch
+        raise HTTPException(status_code=404)
+
+    async def _frames():
+        # A run is dispatched async, so its session may not be registered yet (queued behind the
+        # concurrency cap, or still booting). Wait for it, then stream until it is torn down.
+        # ponytail: bounded busy-wait, fine for an internal single-worker tool.
+        waited = 0.0
+        while (reg := LIVE_SESSIONS.get(run_id)) is None:
+            if waited >= _LIVE_WAIT_S:
+                return
+            await asyncio.sleep(0.5)
+            waited += 0.5
+        owner, session = reg
+        if owner != org:  # registered to another org — never yield a frame (fail-closed)
+            return
+        period = 1.0 / _LIVE_FPS
+        # Re-check ownership against the SAME registry the frames come from, every iteration: end
+        # the stream if the entry vanishes (run done) or is replaced by a different org/session.
+        while (reg := LIVE_SESSIONS.get(run_id)) is not None and reg[0] == org and reg[1] is session:
+            try:
+                jpeg = await session.page.screenshot(type="jpeg", quality=60)
+            except Exception:  # mid-navigation or page closing — skip this frame
+                await asyncio.sleep(period)
+                continue
+            yield mjpeg_chunk(jpeg)
+            await asyncio.sleep(period)
+
+    return StreamingResponse(
+        _frames(), media_type="multipart/x-mixed-replace; boundary=frame")
 
 
 @app.get("/artifact")
