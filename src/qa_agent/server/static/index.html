@@ -250,14 +250,21 @@
 
     loadContext();
 
+    // Escape dynamic values before they enter innerHTML. Event text is untrusted: tool
+    // output/content comes from the page under test, and steer_message text from the operator.
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, c =>
+        ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+    }
+
     function add(ev) {
       const div = document.createElement('div');
       div.className = 'ev ' + (ev.type || '');
-      let html = '<b>' + (ev.type || '') + '</b> ';
-      if (ev.name) html += '<span style="font-weight:600">' + ev.name + '</span> — ';
+      let html = '<b>' + esc(ev.type || '') + '</b> ';
+      if (ev.name) html += '<span style="font-weight:600">' + esc(ev.name) + '</span> — ';
       const body = ev.output || ev.content || ev.message || '';
       // truncate very long tool outputs in the UI (full text is in events.jsonl)
-      html += body.length > 600 ? body.slice(0, 600) + '…' : body;
+      html += esc(body.length > 600 ? body.slice(0, 600) + '…' : body);
       div.innerHTML = html;
       if (ev.screenshot && run_id) {
         const img = document.createElement('img');
@@ -363,7 +370,9 @@
       const es = new EventSource('/events/' + run_id);
       es.onmessage = (e) => {
         const ev = JSON.parse(e.data);
-        add(ev);
+        // steer_message has a dedicated formatted render below; skip the generic row to
+        // avoid a stray empty "steer_message" line above each one.
+        if (ev.type !== 'steer_message') add(ev);
         if (ev.type === 'live_view' && ev.url) {
           showSteel(ev.url);  // Steel run: switch to the smooth WebRTC viewer
         }
