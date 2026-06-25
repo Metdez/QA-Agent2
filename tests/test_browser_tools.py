@@ -157,6 +157,28 @@ async def test_type_text_on_non_fillable_is_recoverable_not_fatal(tmp_path, fixt
 
 
 @pytest.mark.browser
+async def test_snapshot_on_closed_page_is_recoverable_not_fatal(tmp_path, fixture_base_url, monkeypatch):
+    """Regression: a remote browser (Steel) can close mid-run. snapshot must return a 'session
+    ended — finalize your report' string instead of letting Playwright's 'Target page ... has
+    been closed' escape and abort the whole graph (which saved an empty report)."""
+    monkeypatch.setenv("OPENROUTER", "k")
+    settings = Settings(headless=True, artifacts_dir=tmp_path)
+    session = BrowserSession(headless=True, artifacts_dir=tmp_path)
+    await session.start()
+    try:
+        tools = {t.name: t for t in make_browser_tools(session, settings)}
+        await tools["navigate"].ainvoke({"url": f"{fixture_base_url}/many_inputs.html"})
+        await session.page.close()  # simulate the mid-run remote-session drop
+        result = await tools["snapshot"].ainvoke({})
+        text = result if isinstance(result, str) else " ".join(
+            b.get("text", "") for b in result if isinstance(b, dict))
+        assert "session ended" in text.lower()
+        assert "qareport" in text.lower()
+    finally:
+        await session.stop()
+
+
+@pytest.mark.browser
 async def test_action_on_stale_ref_returns_reobserve_error(tmp_path, fixture_base_url, monkeypatch):
     monkeypatch.setenv("OPENROUTER", "k")
     settings = Settings(headless=True, artifacts_dir=tmp_path)

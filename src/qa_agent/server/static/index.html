@@ -27,8 +27,10 @@
     button#go:hover { background: #1d4ed8; }
     button#go:disabled { background: #93c5fd; cursor: not-allowed; }
 
-    /* Live log */
-    #log { margin-top: 1.5rem; }
+    /* Live log — its own scroll box so streaming events never scroll the page away from the live view */
+    #log { margin-top: 1.5rem; max-height: 420px; overflow-y: auto;
+           border: 1px solid #f0f0f0; border-radius: 6px; }
+    #log:empty { border: none; }
     .ev { padding: .5rem .75rem; border-left: 3px solid #d1d5db; margin: .3rem 0;
           background: #f9fafb; font-size: .82rem; border-radius: 0 4px 4px 0; }
     .ev b { font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; color: #6b7280; margin-right: .4rem; }
@@ -203,8 +205,11 @@
         img.src = '/artifact?run_id=' + encodeURIComponent(run_id) + '&name=' + encodeURIComponent(name);
         div.appendChild(img);
       }
+      // Auto-scroll the log box only when the user is already at the bottom — never move the
+      // window (that yanked the viewport off the live view on every event). Pin check before append.
+      const pinned = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 60;
       logEl.appendChild(div);
-      window.scrollTo(0, document.body.scrollHeight);
+      if (pinned) logEl.scrollTop = logEl.scrollHeight;
     }
 
     goBtn.onclick = async () => {

@@ -25,6 +25,8 @@
 | [playwright-noble-image](knowledge/playwright-noble-image.md) | gotcha | base image must be noble/py3.12; jammy's 3.10 breaks deepagents |
 | [login-deterministic](knowledge/login-deterministic.md) | decision | login is Python state machine; creds/OTP never sent to the LLM |
 | [auth-state-from-page-truth](knowledge/auth-state-from-page-truth.md) | gotcha | "authed?" comes from the live page, never the login routine's self-report string |
+| [steel-player-is-live-not-recording](knowledge/steel-player-is-live-not-recording.md) | gotcha | Steel `/player` is a live viewer (dead post-run); report records via screenshot-poll + bundled-ffmpeg webm |
+| [tools-survive-closed-page](knowledge/tools-survive-closed-page.md) | gotcha | page-touching tools return "session ended" on a closed page, never raise — else the run aborts with an empty report |
 | [public-url-open](knowledge/public-url-open.md) | decision | public URL has no auth gate by explicit decision; seam exists |
 | [finally-publish-order](knowledge/finally-publish-order.md) | lesson | runner persists in `finally`; emits `run_finished` before events.jsonl |
 | [dispatch-handoff](knowledge/dispatch-handoff.md) | convention | hand a dispatched subagent the master-space paths it needs — it starts blank |

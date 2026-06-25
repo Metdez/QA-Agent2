@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     steel_api_base: str = Field(default="", validation_alias="STEEL_API_BASE")
     steel_connect_timeout_s: float = Field(default=10.0, validation_alias="STEEL_CONNECT_TIMEOUT_S")
 
+    # Record the run (post-login) as an embedded webm in the report. Best-effort; off => no video.
+    record_video: bool = Field(default=True, validation_alias="QA_RECORD_VIDEO")
+
     @property
     def use_supabase(self) -> bool:
         return bool(self.supabase_url and self.supabase_service_role_key)

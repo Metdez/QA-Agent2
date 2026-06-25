@@ -47,6 +47,7 @@ POST /run  →  dispatcher.enqueue(run_qa())  →  GET /events/{run_id} (read-th
 | `browser/browser_email.py` | Throwaway webmail tab to fetch 2FA codes |
 | `inbox.py` | `EmailAccount` + `extract_code()` (IMAP 2FA fallback) |
 | `browser/middleware.py` | `ImageTrimMiddleware` — keeps only last N screenshots in context |
+| `recording.py` | `FrameRecorder` (screenshot-poll → JPEG frames) + `encode_webm` (bundled-ffmpeg image2pipe→webm); best-effort run video, post-login only — see [[steel-player-is-live-not-recording]] |
 | `report/schema.py` | `QAReport` Pydantic model (structured output) |
 | `report/html.py` | Renders `QAReport` → standalone embeddable HTML |
 | `report/render.py` | `render_markdown()` — plain-text/Markdown rendering |

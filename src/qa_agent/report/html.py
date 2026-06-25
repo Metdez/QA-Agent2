@@ -335,16 +335,19 @@ _JS = """
 """
 
 
-def render_html(report: QAReport, *, run_dir: Path, embed: bool, steel_session_id: str | None = None) -> str:
+def render_html(report: QAReport, *, run_dir: Path, embed: bool, recording_name: str | None = None) -> str:
     overall = _overall_status(report)
     defects = "".join(_defect_html(d, run_dir, embed) for d in sorted(report.defects, key=lambda d: SEVERITY_ORDER[d.severity]))
     cases = "".join(_test_case_html(tc, run_dir, embed) for tc in report.test_cases)
     gaps = "".join(f"<li>{_esc(g)}</li>" for g in report.coverage_gaps)
-    recording = (
-        f'<iframe class="recording" src="https://api.steel.dev/v1/sessions/{_esc(steel_session_id)}/player?interactive=false"'
-        ' style="width:100%;height:480px;border:none" title="session replay"></iframe>'
-        if embed and steel_session_id else ""
-    )
+    # Embed the run recording as a <video> when the webm was produced for this run. It's served
+    # via the org-gated /artifact route (relative URL — resolves when the report is viewed in-app;
+    # the standalone download omits it, like any URL-served asset). Only emit when the file exists.
+    recording = ""
+    if embed and recording_name and (run_dir / recording_name).exists():
+        src = f"/artifact?run_id={_esc(run_dir.name)}&name={_esc(recording_name)}"
+        recording = (f'<video class="recording" controls preload="metadata" src="{src}"'
+                     ' style="width:100%;border-radius:8px;margin-bottom:1rem" title="run recording"></video>')
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>QA Report — {_esc(report.url)}</title>
 <style>{_CSS}</style></head>
