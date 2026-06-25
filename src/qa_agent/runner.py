@@ -30,6 +30,7 @@ from qa_agent.recording import RECORDING_NAME, RrwebRecorder
 from qa_agent.report.html import render_html
 from qa_agent.report.schema import QAReport
 from qa_agent.net_guard import assert_public_url
+from qa_agent.urls import normalize_host
 from qa_agent.secrets import Credentials, redact
 from qa_agent.steering import STEER_CHANNELS, SteerChannel
 
@@ -95,6 +96,17 @@ def _save_html_report(run_dir: Path, recording_name: str | None = None) -> None:
         )
     except Exception as exc:
         log.warning("could not write report.html: %s", exc)
+
+
+async def _log_features(store, org_id: str, url: str, run_id: str, report) -> None:
+    """Best-effort: upsert each tested flow as a feature for the run's domain.
+    Never breaks a run — registry failures are logged and swallowed."""
+    try:
+        host = normalize_host(url or "")
+        if host and report:
+            await store.upsert_features(org_id, host, run_id, report.get("test_cases", []) or [])
+    except Exception as exc:
+        log.warning("feature logging failed: %s", exc)
 
 
 def _snippet(text: str, n: int = 200) -> str:
@@ -428,6 +440,7 @@ async def run_qa(
                 thread_id, status=("error" if errored else "finished"), report=report_dict)
         except Exception as exc:
             log.warning("run %s: finish_run failed: %s", thread_id[:8], exc)
+        await _log_features(run_store, org_id, url, thread_id, report_dict)
         log.info("run %s finished — evidence in %s", thread_id[:8], run_dir)
 
         async def _publish(f: Path) -> None:
