@@ -44,7 +44,7 @@ def _test_case_html(tc: TestCase, run_dir: Path, embed: bool) -> str:
         for s in tc.steps
     )
     return (
-        f'<details class="tc" data-status="{tc.status.value}">'
+        f'<details class="tc" data-status="{tc.status.value}" open>'
         f'<summary><span class="pill {_status_class(tc.status.value)}">{tc.status.value}</span> '
         f"<b>{_esc(tc.flow)}</b>{sev}</summary>"
         f'<table class="steps"><thead><tr><th>Action</th><th>Expected</th><th>Actual</th><th>Status</th></tr></thead>'
@@ -339,7 +339,6 @@ def render_html(report: QAReport, *, run_dir: Path, embed: bool, recording_name:
     overall = _overall_status(report)
     defects = "".join(_defect_html(d, run_dir, embed) for d in sorted(report.defects, key=lambda d: SEVERITY_ORDER[d.severity]))
     cases = "".join(_test_case_html(tc, run_dir, embed) for tc in report.test_cases)
-    gaps = "".join(f"<li>{_esc(g)}</li>" for g in report.coverage_gaps)
     # Embed the run recording as an rrweb replay when events were captured. The player JS+CSS
     # come from the shared /static mount (byte-identical across reports — not inlined); the events
     # come from the org-gated /artifact route. Both are relative URLs: they resolve when the report
@@ -379,7 +378,6 @@ def render_html(report: QAReport, *, run_dir: Path, embed: bool, recording_name:
   </div>
   {cases or '<p class="empty">No test cases.</p>'}
 </section>
-<section><h2>Coverage gaps</h2><ul>{gaps or '<li class="empty">None.</li>'}</ul></section>
 <section><h2>Defects</h2>{defects or '<p class="empty">No defects found.</p>'}</section>
 <div id="lightbox"><img alt="screenshot enlarged"></div>
 <script>{_JS}</script>

@@ -40,6 +40,7 @@
 | [hitl-steering](knowledge/hitl-steering.md) | decision | HITL steering — Phase 1: approval gates (interrupt_on); Phase 2: always-available free-form steering (SteerInjectionMiddleware) |
 | [5xx-attribution-feature-vs-navigation](knowledge/5xx-attribution-feature-vs-navigation.md) | decision | a 5xx is a defect only when feature-driven; a 5xx from raw navigate() to a deep URL is a navigation artifact, not a Fail |
 | [feature-registry](knowledge/feature-registry.md) | convention | runs upsert tested flows into a per-domain feature registry; domains derived from runs; read-only endpoints authed-only |
+| [recording-exceeds-bucket-size-limit](knowledge/recording-exceeds-bucket-size-limit.md) | gotcha | empty player in report = rrweb upload 413'd on the Supabase bucket file_size_limit; raise cap + backfill, gzip is the durable fix |
 
 ## Design record (history) → docs/
 
