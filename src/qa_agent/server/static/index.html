@@ -133,6 +133,44 @@
     .hi-status.running { background: #eff6ff; color: #1d4ed8; }
     .history-item .hi-time { font-size: .75rem; color: #9ca3af; white-space: nowrap; }
     #history-empty { padding: .75rem .85rem; font-size: .82rem; color: #9ca3af; }
+
+    /* ── Domains panel ── */
+    #domains-panel { display: none; margin-top: 1.5rem; border: 1px solid #e5e7eb;
+                     border-radius: 8px; overflow: hidden; }
+    #domains-panel h3 { font-size: .85rem; font-weight: 700; text-transform: uppercase;
+                        letter-spacing: .06em; color: #6b7280; margin: 0;
+                        padding: .6rem .85rem; background: #f9fafb;
+                        border-bottom: 1px solid #e5e7eb; }
+    #domains-list { padding: .25rem 0; max-height: 420px; overflow-y: auto; }
+    #domains-empty { padding: .75rem .85rem; font-size: .82rem; color: #9ca3af; }
+    .domain-row { border-bottom: 1px solid #f3f4f6; }
+    .domain-row:last-child { border-bottom: none; }
+    .domain-row > summary { display: flex; align-items: center; gap: .75rem;
+                            padding: .45rem .85rem; font-size: .82rem; cursor: pointer;
+                            list-style: none; }
+    .domain-row > summary::-webkit-details-marker { display: none; }
+    .domain-row > summary::before { content: '\25B6'; font-size: .6rem; color: #9ca3af;
+                                    flex-shrink: 0; transition: transform .15s; }
+    .domain-row[open] > summary::before { transform: rotate(90deg); }
+    .domain-row > summary:hover { background: #f9fafb; }
+    .dr-host { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+               white-space: nowrap; color: #111; font-weight: 600; }
+    .dr-meta { font-size: .75rem; color: #9ca3af; white-space: nowrap; }
+    .domain-detail { padding: .5rem .85rem .75rem 1.5rem; }
+    .domain-section-label { font-size: .72rem; font-weight: 700; text-transform: uppercase;
+                             letter-spacing: .06em; color: #9ca3af; margin: .5rem 0 .25rem; }
+    .feature-row { display: flex; align-items: center; gap: .6rem; padding: .2rem 0;
+                   font-size: .82rem; }
+    .feature-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+                    white-space: nowrap; color: #374151; }
+    .feat-badge { font-size: .7rem; font-weight: 700; text-transform: uppercase;
+                  letter-spacing: .04em; padding: .1rem .3rem; border-radius: 3px;
+                  white-space: nowrap; }
+    .feat-badge.passing { background: #dcfce7; color: #15803d; }
+    .feat-badge.failing { background: #fef2f2; color: #dc2626; }
+    .feat-badge.blocked { background: #fef9c3; color: #92400e; }
+    .feat-time { font-size: .72rem; color: #9ca3af; white-space: nowrap; }
+    .domain-detail .history-item { padding: .3rem .25rem; }
   </style>
 </head>
 <body>
@@ -260,6 +298,14 @@
     </div>
   </div>
 
+  <!-- Domains panel: visible only when authed -->
+  <div id="domains-panel">
+    <h3>Domains</h3>
+    <div id="domains-list">
+      <div id="domains-empty" style="display:none">No domains yet — run a test to start building memory.</div>
+    </div>
+  </div>
+
   </div><!-- /main-view -->
 
   <div id="report-view">
@@ -340,12 +386,16 @@
           if (session) {
             document.getElementById('upsell-banner').style.display = 'none';
             loadHistory();
+            loadDomains();
           } else {
             document.getElementById('history-panel').style.display = 'none';
+            document.getElementById('domains-panel').style.display = 'none';
           }
           if (event === 'SIGNED_OUT') {
             document.getElementById('history-list').innerHTML =
               '<div id="history-empty">No runs yet.</div>';
+            document.getElementById('domains-list').innerHTML =
+              '<div id="domains-empty" style="display:none">No domains yet — run a test to start building memory.</div>';
           }
         });
         // onAuthStateChange fires synchronously from localStorage on load
@@ -577,6 +627,99 @@
       }).join('');
       list.querySelectorAll('.history-item').forEach(item => {
         item.onclick = () => showReport(item.dataset.tid);
+      });
+    }
+
+    // ── Domains panel ──
+    // ponytail: lazy-load features+runs on first expand; toggle event fires before open renders
+    async function loadDomains() {
+      if (!supabase) return;
+      const { data: s } = await supabase.auth.getSession();
+      if (!s.session) return;
+      const hdrs = await authHeaders();
+      let domains;
+      try {
+        const r = await fetch('/domains', { headers: hdrs });
+        if (!r.ok) return;
+        ({ domains } = await r.json());
+      } catch (e) { return; }
+
+      const panel = document.getElementById('domains-panel');
+      const list  = document.getElementById('domains-list');
+      panel.style.display = '';
+
+      if (!domains || domains.length === 0) {
+        list.innerHTML = '<div id="domains-empty">No domains yet — run a test to start building memory.</div>';
+        return;
+      }
+
+      const fmtTime = iso => iso
+        ? new Date(iso).toLocaleString(undefined, { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' })
+        : '';
+
+      list.innerHTML = domains.map(d => {
+        const meta = esc(d.run_count) + ' run' + (d.run_count === 1 ? '' : 's') +
+                     ' · ' + esc(d.feature_count) + ' feature' + (d.feature_count === 1 ? '' : 's') +
+                     ' · ' + esc(fmtTime(d.last_run));
+        return '<details class="domain-row" data-host="' + esc(d.host) + '">' +
+          '<summary>' +
+            '<span class="dr-host">' + esc(d.host) + '</span>' +
+            '<span class="dr-meta">' + meta + '</span>' +
+          '</summary>' +
+          '<div class="domain-detail"><span class="dr-meta" style="font-size:.75rem">Loading…</span></div>' +
+          '</details>';
+      }).join('');
+
+      list.querySelectorAll('.domain-row').forEach(row => {
+        let loaded = false;
+        row.addEventListener('toggle', async () => {
+          if (!row.open || loaded) return;
+          loaded = true;
+          const host = row.dataset.host;
+          const detail = row.querySelector('.domain-detail');
+          const hdrs2 = await authHeaders();
+
+          // fetch features + domain runs in parallel
+          const [featRes, runsRes] = await Promise.all([
+            fetch('/domains/' + encodeURIComponent(host) + '/features', { headers: hdrs2 }),
+            fetch('/runs?host=' + encodeURIComponent(host), { headers: hdrs2 }),
+          ]);
+
+          let features = [], runs = [];
+          try { if (featRes.ok) ({ features } = await featRes.json()); } catch (e) {}
+          try { if (runsRes.ok) runs = await runsRes.json(); } catch (e) {}
+
+          const statusClass = st => st === 'passing' ? 'passing' : st === 'failing' ? 'failing' : 'blocked';
+
+          const featHtml = features.length === 0
+            ? '<div class="dr-meta" style="font-size:.75rem">No features recorded.</div>'
+            : features.map(f =>
+                '<div class="feature-row">' +
+                  '<span class="feature-name">' + esc(f.name) + '</span>' +
+                  '<span class="feat-badge ' + statusClass(f.status) + '">' + esc(f.status) + '</span>' +
+                  '<span class="feat-time">' + esc(fmtTime(f.last_run_at)) + '</span>' +
+                '</div>'
+              ).join('');
+
+          const runsHtml = runs.length === 0
+            ? '<div class="dr-meta" style="font-size:.75rem">No runs for this domain.</div>'
+            : runs.map(run => {
+                const sc = run.status === 'done' ? 'done' : run.status === 'error' ? 'error' : 'running';
+                return '<div class="history-item" style="cursor:pointer" data-tid="' + esc(run.id) + '">' +
+                  '<span class="hi-url">' + esc(run.url || run.id || '') + '</span>' +
+                  '<span class="hi-status ' + sc + '">' + esc(run.status || '') + '</span>' +
+                  '<span class="hi-time">' + esc(fmtTime(run.created_at)) + '</span>' +
+                  '</div>';
+              }).join('');
+
+          detail.innerHTML =
+            '<div class="domain-section-label">Known Features</div>' + featHtml +
+            '<div class="domain-section-label" style="margin-top:.75rem">Runs</div>' + runsHtml;
+
+          detail.querySelectorAll('.history-item[data-tid]').forEach(item => {
+            item.onclick = () => showReport(item.dataset.tid);
+          });
+        });
       });
     }
 
