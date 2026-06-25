@@ -23,24 +23,35 @@ Steel Cloud's `debug_url` (`https://api.steel.dev/v1/sessions/{id}/player`) is t
 
 ## How recording actually works now
 
-`recording.py`: a `FrameRecorder` screenshot-polls `session.page` (the same call the
-`/live` MJPEG view uses — works over CDP, unlike Playwright `record_video`, which
-can't attach to Steel's pre-existing CDP context). Frames → `run_dir/frames/`, then
-`encode_webm()` pipes them through **Playwright's bundled ffmpeg** (`-f image2pipe
--c:v mjpeg … -c:v libvpx` → webm). The bundled ffmpeg is the trick: no system
-dependency, present wherever `playwright install` ran (local + Railway image). It has
-no `rawvideo`/`mjpeg` demuxer and no pipe-via-`-`/`fd:`, only `image2pipe` + `pipe:0`
-+ libvpx — hence the exact flags.
+`recording.py`: an `RrwebRecorder` injects the **vendored rrweb recorder** (`server/
+static/vendor/rrweb.min.js`) into the page and streams DOM events to Python via a page
+binding; `report/html.py` replays them with the **vendored rrweb-player**. This is the
+ONLY smooth option over Steel — screenshot-poll is ~1fps, CDP `Page.startScreencast` is
+throttled to ~0.2fps over Steel, Steel's own `sessions.events` is empty for raw-CDP
+sessions, and Playwright `record_video` can't attach to a CDP-connected browser. (An
+earlier webm/ffmpeg screenshot recorder was replaced — too choppy at ~1fps.)
 
-- Recording starts **after** login/2FA resolves (never captures credentials).
-- Everything is best-effort: no frames / no ffmpeg / encode fail → report omits the
-  `<video>`, run is unaffected.
-- `report/html.py:render_html(recording_name=…)` embeds `<video src="/artifact?run_id=
-  …&name=recording.webm">` only when the file exists (org-gated URL; standalone
-  download omits it). `steel_session_id` is still persisted — it's used by
-  `sweep_orphans`, unrelated to the recording.
-- `video/webm` must be in the `qa-artifacts` bucket MIME allowlist (migration
-  `20260625130000_qa_artifacts_allow_webm.sql`).
+Non-obvious bits that took a 3-agent review to get right:
+- **Inject on the already-open doc, not just `add_init_script`.** `add_init_script` only
+  fires on *future* navigations; a post-login SPA that mutates in place would record
+  nothing. So also `page.add_script_tag(content=rrweb+bootstrap)` on the live page.
+- **Set the recorder live BEFORE injecting.** rrweb emits Meta + FullSnapshot
+  *synchronously* when `record()` runs — flip `_attached=True` before `add_script_tag`
+  or the initial snapshot (the whole recording for a static page) is dropped.
+- **Page-scoped, never context-scoped.** The binding callback drops any event whose
+  `source["page"]` isn't `session.page`, so the 2FA webmail tab (a second page in the
+  same context) is **never** recorded. Verified end-to-end on Steel.
+- `maskAllInputs:true` (no typed creds/PII in the stream), `checkoutEveryNms:10000`
+  (restart point across nav gaps), `sampling` (bounded volume), `_MAX_EVENTS` cap
+  (single-worker RAM), binding named `__rrweb_qa_push` (avoid Steel script collisions).
+- Events are `recording.rrweb.json` (`.json` → already published + already in the bucket
+  MIME allowlist → **no migration, no ffmpeg, no Dockerfile change**). The player JS/CSS
+  are served from the shared `/static/vendor/` mount (not inlined per report).
+- Best-effort: start/inject/dump failures or zero events → report omits the player.
+- `steel_session_id` is still persisted for `sweep_orphans`, unrelated to the recording.
 
-Related: [[no-multi-worker]] (live state), [[ephemeral-fs]] (frames + .runs wiped on
-redeploy).
+Open follow-ups (flagged by the security review, not yet built): a TTL on recordings and
+a bearer-token gate before serving customer DOM — see [[public-url-open]].
+
+Related: [[no-multi-worker]] (live state), [[ephemeral-fs]] (.runs wiped on redeploy),
+[[login-deterministic]] (why recording starts post-login).

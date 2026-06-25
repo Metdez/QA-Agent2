@@ -1,31 +1,60 @@
-import pytest
-from PIL import Image
+import json
 
-from qa_agent import recording
-from qa_agent.recording import encode_webm, find_ffmpeg
+from qa_agent.recording import RECORDING_NAME, RrwebRecorder, _MAX_EVENTS
 
 
-def _write_frames(d, n=6, size=(160, 90)):
-    d.mkdir(parents=True, exist_ok=True)
-    for i in range(n):
-        Image.new("RGB", size, (i * 30 % 255, 80, 120)).save(d / f"f{i:06d}.jpg", "JPEG")
+class _FakeSession:
+    """Minimal stand-in: RrwebRecorder only reads session.page for page-identity scoping."""
+    def __init__(self):
+        self.page = object()
 
 
-def test_encode_returns_none_without_frames(tmp_path):
-    assert encode_webm(tmp_path / "frames", tmp_path / "out.webm") is None
+def test_push_collects_events_from_app_page():
+    s = _FakeSession()
+    r = RrwebRecorder(s)
+    r._attached = True
+    r._push({"page": s.page}, {"type": 2})
+    r._push({"page": s.page}, {"type": 3})
+    assert r.events == [{"type": 2}, {"type": 3}]
 
 
-def test_encode_returns_none_when_no_ffmpeg(tmp_path, monkeypatch):
-    frames = tmp_path / "frames"
-    _write_frames(frames)
-    monkeypatch.setattr(recording, "find_ffmpeg", lambda: None)
-    assert encode_webm(frames, tmp_path / "out.webm") is None
+def test_push_drops_events_from_other_pages():
+    # the 2FA webmail tab (a different Page) must never be recorded
+    s = _FakeSession()
+    r = RrwebRecorder(s)
+    r._attached = True
+    r._push({"page": object()}, {"type": 3, "secret": "inbox"})
+    assert r.events == []
 
 
-@pytest.mark.skipif(find_ffmpeg() is None, reason="no ffmpeg available")
-def test_encode_produces_playable_webm(tmp_path):
-    frames = tmp_path / "frames"
-    _write_frames(frames, n=8)
-    out = encode_webm(frames, tmp_path / "out.webm", fps=4.0)
-    assert out is not None and out.exists() and out.stat().st_size > 0
-    assert out.read_bytes()[:4] == b"\x1aE\xdf\xa3"  # EBML/Matroska(WebM) magic
+def test_push_ignores_events_when_detached():
+    s = _FakeSession()
+    r = RrwebRecorder(s)
+    r._attached = False
+    r._push({"page": s.page}, {"type": 3})
+    assert r.events == []
+
+
+def test_push_respects_event_cap():
+    s = _FakeSession()
+    r = RrwebRecorder(s)
+    r._attached = True
+    for _ in range(_MAX_EVENTS + 5):
+        r._push({"page": s.page}, {"type": 3})
+    assert len(r.events) == _MAX_EVENTS
+    assert r.truncated is True
+
+
+def test_dump_writes_json(tmp_path):
+    s = _FakeSession()
+    r = RrwebRecorder(s)
+    r.events = [{"type": 2}, {"type": 3}]
+    out = r.dump(tmp_path / RECORDING_NAME)
+    assert out is not None
+    assert json.loads(out.read_text()) == [{"type": 2}, {"type": 3}]
+
+
+def test_dump_returns_none_without_events(tmp_path):
+    r = RrwebRecorder(_FakeSession())
+    assert r.dump(tmp_path / RECORDING_NAME) is None
+    assert not (tmp_path / RECORDING_NAME).exists()

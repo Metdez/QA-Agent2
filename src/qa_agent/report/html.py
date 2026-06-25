@@ -340,14 +340,23 @@ def render_html(report: QAReport, *, run_dir: Path, embed: bool, recording_name:
     defects = "".join(_defect_html(d, run_dir, embed) for d in sorted(report.defects, key=lambda d: SEVERITY_ORDER[d.severity]))
     cases = "".join(_test_case_html(tc, run_dir, embed) for tc in report.test_cases)
     gaps = "".join(f"<li>{_esc(g)}</li>" for g in report.coverage_gaps)
-    # Embed the run recording as a <video> when the webm was produced for this run. It's served
-    # via the org-gated /artifact route (relative URL — resolves when the report is viewed in-app;
-    # the standalone download omits it, like any URL-served asset). Only emit when the file exists.
+    # Embed the run recording as an rrweb replay when events were captured. The player JS+CSS
+    # come from the shared /static mount (byte-identical across reports — not inlined); the events
+    # come from the org-gated /artifact route. Both are relative URLs: they resolve when the report
+    # is viewed in-app; the standalone download omits the replay (step screenshots remain as
+    # pixel-fidelity fallback). Only emit when the events file exists.
     recording = ""
     if embed and recording_name and (run_dir / recording_name).exists():
         src = f"/artifact?run_id={_esc(run_dir.name)}&name={_esc(recording_name)}"
-        recording = (f'<video class="recording" controls preload="metadata" src="{src}"'
-                     ' style="width:100%;border-radius:8px;margin-bottom:1rem" title="run recording"></video>')
+        recording = (
+            '<link rel="stylesheet" href="/static/vendor/rrweb-player.css">'
+            '<div id="rrweb-player" style="margin-bottom:1rem"></div>'
+            '<script src="/static/vendor/rrweb-player.js"></script>'
+            '<script>(function(){fetch("' + src + '").then(function(r){return r.json();})'
+            '.then(function(ev){if(!ev||!ev.length)return;'
+            'new rrwebPlayer({target:document.getElementById("rrweb-player"),'
+            'props:{events:ev,autoplay:false,showController:true,width:920,height:520}});})'
+            '.catch(function(){});})();</script>')
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>QA Report — {_esc(report.url)}</title>
 <style>{_CSS}</style></head>

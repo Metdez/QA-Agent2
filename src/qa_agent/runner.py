@@ -1,7 +1,5 @@
-import asyncio
 import json
 import re
-import shutil
 import uuid
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable
@@ -25,7 +23,7 @@ from qa_agent.obs import (
     get_logger,
     remove_run_log_file,
 )
-from qa_agent.recording import RECORDING_NAME, FrameRecorder, encode_webm
+from qa_agent.recording import RECORDING_NAME, RrwebRecorder
 from qa_agent.report.html import render_html
 from qa_agent.report.schema import QAReport
 from qa_agent.net_guard import assert_public_url
@@ -36,7 +34,7 @@ log = get_logger(__name__)
 # Artifact suffixes published to the run store after a run. The store's own meta file
 # (run.json) is intentionally absent so we never re-publish it.
 _CONTENT_TYPES = {".png": "image/png", ".json": "application/json",
-                  ".html": "text/html", ".jsonl": "text/plain", ".webm": "video/webm"}
+                  ".html": "text/html", ".jsonl": "text/plain"}
 
 
 def _scrub_steel(text: str) -> str:
@@ -254,7 +252,7 @@ async def run_qa(
     events_path = run_dir / "events.jsonl"
     last_message: str | None = None
     errored = False
-    recorder: FrameRecorder | None = None
+    recorder: RrwebRecorder | None = None
     log.info("run %s starting — url=%s, brief=%s, login=%s, mailbox=%s · logs+evidence in %s",
              thread_id[:8], url, "yes" if brief else "no",
              "yes" if creds else "no", "yes" if email_account else "no", run_dir)
@@ -299,11 +297,11 @@ async def run_qa(
         # Read the persisted master context once, eagerly — pins this run's context at start so
         # a Save mid-run cannot mutate an in-flight run. The saved context is the single source of truth.
         master_context = await context_store.load_context(org_id)
-        # Start recording only now — after login/2FA is fully resolved — so the webm never
-        # captures the credential or email-2FA windows. Best-effort; capture failures are silent.
+        # Start recording only now — after login/2FA is fully resolved — so the recording never
+        # captures the credential or email-2FA windows. Page-scoped + input-masked + best-effort.
         if settings.record_video:
-            recorder = FrameRecorder(session, run_dir / "frames")
-            recorder.start()
+            recorder = RrwebRecorder(session)
+            await recorder.start()
         agent = agent_factory(session, settings)
         first = build_input(url, brief, login_status, session.page.url, authed,
                             master_context=master_context)
@@ -329,16 +327,13 @@ async def run_qa(
             log.debug("run %s: suppressed benign 4xx — requests=%s", thread_id[:8], benign_req)
             yield _emit({"type": "qa_noise_suppressed", "benign_requests": len(benign_req)})
         _save_report(run_dir, last_message, None)
-        # Encode the captured frames into a webm (best-effort, off-thread so it can't block the
-        # loop). Real-time playback: derive fps from frames captured over the recorded elapsed.
+        # Dump the captured rrweb events (best-effort). The buffer is already in memory (pushed
+        # live via the page binding), so this is safe after session.stop(); the report embeds the
+        # rrweb-player pointed at it when present.
         recording_name = None
         if recorder is not None and captured:
-            fps = (captured / recorder.elapsed) if recorder.elapsed > 0 else 4.0
-            out = await asyncio.to_thread(
-                encode_webm, run_dir / "frames", run_dir / RECORDING_NAME, fps)
-            if out is not None:
+            if recorder.dump(run_dir / RECORDING_NAME) is not None:
                 recording_name = RECORDING_NAME
-            shutil.rmtree(run_dir / "frames", ignore_errors=True)  # raw frames are throwaway
         _save_html_report(run_dir, recording_name=recording_name)
         # Persist the final run record + publish artifacts to the store (a near no-op locally;
         # uploads for Supabase). Every step is best-effort — it must never break the run.

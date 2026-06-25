@@ -1,119 +1,107 @@
-"""Run recording: screenshot-poll the live page into JPEG frames, encode to a webm.
+"""Run recording via rrweb DOM capture.
 
-Why screenshot-poll and not Playwright `record_video`: the agent drives Steel's
-pre-existing default-context page over CDP, and `record_video` can only attach to a
-context Playwright itself created — so it can't capture our session. Polling
-`page.screenshot()` (the same call the `/live` MJPEG view uses) records the real page.
+Records the app-under-test page as an rrweb event stream — the session-replay standard
+(Sentry/LogRocket, and Steel itself, use rrweb). It's the only smooth option that works
+over Steel's CDP connection: screenshot-poll is ~1fps, CDP screencast is throttled to
+~0.2fps over Steel, Steel's own recording is empty for raw-CDP sessions, and Playwright
+`record_video` can't attach to a CDP-connected browser. See
+[[steel-player-is-live-not-recording]]. The vendored rrweb recorder is injected into the
+page; events stream to Python via a page binding and dump to recording.rrweb.json, which
+report/html.py replays with the vendored rrweb-player.
 
-Encoding uses Playwright's **bundled** ffmpeg (`image2pipe` mjpeg -> libvpx/webm), so
-there is no system dependency — it ships wherever `playwright install` has run (local
-and the Railway Playwright image). Everything here is best-effort: any failure leaves
-the run untouched and the report simply omits the video.
+Scope & safety:
+- Bound to `session.page` ONLY — events from any other page (e.g. the 2FA webmail tab) are
+  dropped, so the recorder never captures the operator's inbox.
+- `maskAllInputs`: typed values (passwords, PII) are never stored; rendered page text is kept.
+- Best-effort: any failure leaves the run untouched and the report omits the player.
 """
-import asyncio
-import glob
-import os
-import shutil
-import subprocess
-import sys
-import time
+import json
 from pathlib import Path
 
 from qa_agent.obs import get_logger
 
 log = get_logger(__name__)
 
-RECORDING_NAME = "recording.webm"
+RECORDING_NAME = "recording.rrweb.json"
+_VENDOR = Path(__file__).parent / "server" / "static" / "vendor"
+# Loaded once at import — injected verbatim into each document before the bootstrap runs.
+_RRWEB_JS = (_VENDOR / "rrweb.min.js").read_text(encoding="utf-8")
+
+# Starts rrweb once per document (guarded), pushing events to the page-scoped binding.
+# maskAllInputs -> credentials/PII never recorded; checkoutEveryNms -> a valid restart point
+# every 10s so the player survives navigation gaps; sampling -> bounded event volume.
+_BOOTSTRAP = """
+(function(){
+  if (!window.rrweb || window.__rrwebQaStarted) return;
+  window.__rrwebQaStarted = true;
+  rrweb.record({
+    emit: function(e){ try { window.__rrweb_qa_push(e); } catch (_) {} },
+    maskAllInputs: true,
+    recordCanvas: false,
+    inlineImages: false,
+    inlineStylesheet: true,
+    checkoutEveryNms: 10000,
+    sampling: { mousemove: 100, scroll: 150, input: 'last' }
+  });
+})();
+"""
+
+_MAX_EVENTS = 20000  # ponytail: hard ceiling so a long/heavy run can't blow single-worker RAM
 
 
-def find_ffmpeg() -> str | None:
-    """Locate an ffmpeg binary — prefer Playwright's bundled one (no system dep), then PATH."""
-    bases: list[str] = []
-    if env := os.environ.get("PLAYWRIGHT_BROWSERS_PATH"):
-        bases.append(env)
-    if sys.platform == "darwin":
-        bases.append(os.path.expanduser("~/Library/Caches/ms-playwright"))
-    elif sys.platform.startswith("win"):
-        bases.append(os.path.expanduser("~/AppData/Local/ms-playwright"))
-    else:
-        bases += [os.path.expanduser("~/.cache/ms-playwright"), "/ms-playwright"]
-    for base in bases:
-        for hit in sorted(glob.glob(os.path.join(base, "ffmpeg-*", "ffmpeg-*"))):
-            if os.path.isfile(hit) and os.access(hit, os.X_OK):
-                return hit
-    return shutil.which("ffmpeg")
+class RrwebRecorder:
+    """Inject rrweb into `session.page`, collect its DOM events (page-scoped), dump to JSON.
+    Every method is best-effort — failures are logged and never propagated into the run."""
 
-
-class FrameRecorder:
-    """Polls `session.page.screenshot()` at ~`fps` into `frames_dir`. Best-effort; the loop
-    swallows per-frame errors (mid-navigation, page closing) so it never disturbs the run."""
-
-    def __init__(self, session, frames_dir: Path, fps: int = 4):
+    def __init__(self, session):
         self.session = session
-        self.frames_dir = frames_dir
-        self.fps = fps
-        self.frames = 0
-        self.elapsed = 0.0
-        self._task: asyncio.Task | None = None
+        self.events: list = []
+        self.truncated = False
+        self._attached = False
 
-    def start(self) -> None:
-        self.frames_dir.mkdir(parents=True, exist_ok=True)
-        self._task = asyncio.create_task(self._loop())
+    def _push(self, source: dict, event) -> None:
+        """Binding callback. Drop events from any page that isn't the app-under-test page
+        (the 2FA webmail tab and any agent-opened tab are never recorded)."""
+        if not self._attached:
+            return
+        if source.get("page") is not self.session.page:
+            return
+        if len(self.events) >= _MAX_EVENTS:
+            self.truncated = True
+            return
+        self.events.append(event)
 
-    async def _loop(self) -> None:
-        period = 1.0 / self.fps
-        t0 = time.monotonic()
-        while True:
-            try:
-                jpeg = await self.session.page.screenshot(type="jpeg", quality=55)
-                (self.frames_dir / f"f{self.frames:06d}.jpg").write_bytes(jpeg)
-                self.frames += 1
-                self.elapsed = time.monotonic() - t0
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                pass  # mid-navigation / page closing — skip this frame
-            await asyncio.sleep(period)
+    async def start(self) -> None:
+        try:
+            page = self.session.page
+            ctx = page.context
+            await ctx.expose_binding("__rrweb_qa_push", self._push)
+            # Collect from the first event: rrweb emits Meta + FullSnapshot *synchronously* when
+            # record() runs below, so _attached must be live before we inject or the initial
+            # snapshot (the whole recording, for a page with no later mutations) is dropped.
+            self._attached = True
+            # Future documents (navigations) auto-start rrweb at document_start…
+            await ctx.add_init_script(_RRWEB_JS + _BOOTSTRAP)
+            # …and the already-open post-login document needs a one-shot manual start
+            # (add_init_script only fires on documents created AFTER it is registered).
+            await page.add_script_tag(content=_RRWEB_JS + _BOOTSTRAP)
+        except Exception as exc:
+            log.warning("rrweb: start failed (recording disabled for this run): %s", exc)
 
     async def stop(self) -> int:
-        """Cancel the capture loop and return the number of frames captured."""
-        if self._task is not None:
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
-        return self.frames
+        """Stop collecting and return the event count. Call before the session closes."""
+        self._attached = False
+        if self.truncated:
+            log.info("rrweb: event buffer hit the %d cap — recording truncated", _MAX_EVENTS)
+        return len(self.events)
 
-
-def encode_webm(frames_dir: Path, out_path: Path, fps: float = 4.0) -> Path | None:
-    """Encode the captured JPEG frames into a webm. Returns the path on success, else None
-    (no frames, no ffmpeg, or a failed encode — all non-fatal)."""
-    frames = sorted(frames_dir.glob("f*.jpg")) if frames_dir.is_dir() else []
-    if not frames:
-        return None
-    ff = find_ffmpeg()
-    if not ff:
-        log.warning("recording: no ffmpeg found — skipping video encode")
-        return None
-    fps = max(1.0, min(30.0, fps))
-    # Concatenated JPEGs read as an image2pipe mjpeg stream; libvpx makes a browser-playable webm.
-    cmd = [ff, "-y", "-hide_banner", "-loglevel", "error",
-           "-f", "image2pipe", "-c:v", "mjpeg", "-framerate", f"{fps:.3f}",
-           "-i", "pipe:0", "-c:v", "libvpx", "-b:v", "1M", str(out_path)]
-    try:
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        assert proc.stdin is not None
-        for f in frames:
-            proc.stdin.write(f.read_bytes())
-        proc.stdin.close()
-        err = proc.stderr.read() if proc.stderr else b""
-        rc = proc.wait(timeout=180)
-        if rc != 0 or not out_path.exists() or out_path.stat().st_size == 0:
-            log.warning("recording: ffmpeg encode failed rc=%s: %s", rc, err[:300].decode("utf-8", "ignore"))
+    def dump(self, path: Path) -> Path | None:
+        """Write the collected events to JSON. Returns the path, or None if nothing usable."""
+        if not self.events:
             return None
-        return out_path
-    except Exception as exc:
-        log.warning("recording: encode error: %s", exc)
-        return None
+        try:
+            path.write_text(json.dumps(self.events, default=str), encoding="utf-8")
+            return path
+        except Exception as exc:
+            log.warning("rrweb: dump failed: %s", exc)
+            return None
