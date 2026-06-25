@@ -6,10 +6,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from qa_agent.context_store import MAX_CONTEXT_BYTES as _MAX_CONTEXT_BYTES
-from qa_agent.store.types import RunRecord
+from qa_agent.store.types import DomainSummary, FeatureRecord, RunRecord
+from qa_agent.urls import normalize_host
 
 _META = "run.json"
 _EVENTS = "events.jsonl"
+_FEATURES = "_features.json"
+
+_STATUS_MAP = {"Pass": "passing", "Fail": "failing", "Blocked": "blocked"}
 
 _SAFE_SEGMENT = re.compile(r"[A-Za-z0-9._-]+")
 
@@ -156,11 +160,78 @@ class LocalRunStore:
             raise ValueError(f"invalid artifact name: {name!r}")
         return artifact_path.read_bytes() if artifact_path.exists() else None
 
-    # ponytail: stubs — real impl in Task 3
+    def _features_path(self) -> Path:
+        return self.root / _FEATURES
+
+    def _read_features(self) -> dict:
+        f = self._features_path()
+        return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+
+    def _write_features(self, data: dict) -> None:
+        fd, tmp = tempfile.mkstemp(dir=str(self.root), suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        os.replace(tmp, self._features_path())
+
     async def upsert_features(self, org_id: str, host: str, run_id: str,
-                              test_cases: list[dict]) -> None: ...
-    async def list_domains(self, org_id: str) -> list: return []  # type: ignore[return-value]
-    async def list_features(self, org_id: str, host: str) -> list: return []  # type: ignore[return-value]
+                              test_cases: list[dict]) -> None:
+        if not host:
+            return
+        data = self._read_features()
+        org = data.setdefault(org_id, {})
+        now = _now().isoformat()
+        for tc in test_cases or []:
+            status = _STATUS_MAP.get(tc.get("status"))  # type: ignore[arg-type]
+            name = tc.get("flow")
+            if not status or not name:
+                continue
+            key = f"{host} {name}"
+            row = org.get(key)
+            if row:
+                row.update(status=status, last_run_at=now, last_run_id=run_id,
+                           run_count=row.get("run_count", 0) + 1)
+            else:
+                org[key] = {"org_id": org_id, "host": host, "name": name, "status": status,
+                            "description": None, "first_tested_at": now, "last_run_at": now,
+                            "last_run_id": run_id, "run_count": 1}
+        self._write_features(data)
+
+    async def list_features(self, org_id: str, host: str) -> list[FeatureRecord]:
+        org = self._read_features().get(org_id, {})
+        out = []
+        for row in org.values():
+            if row["host"] != host:
+                continue
+            out.append(FeatureRecord(
+                org_id=row["org_id"], host=row["host"], name=row["name"], status=row["status"],
+                description=row.get("description"),
+                first_tested_at=datetime.fromisoformat(row["first_tested_at"]) if row.get("first_tested_at") else None,
+                last_run_at=datetime.fromisoformat(row["last_run_at"]) if row.get("last_run_at") else None,
+                last_run_id=row.get("last_run_id"), run_count=row.get("run_count", 0)))
+        out.sort(key=lambda f: f.name.lower())
+        return out
+
+    async def list_domains(self, org_id: str) -> list[DomainSummary]:
+        runs = await self.list_runs(org_id, limit=10_000)
+        by_host: dict[str, list] = {}
+        for r in runs:
+            h = normalize_host(r.url)
+            if h:
+                by_host.setdefault(h, []).append(r)
+        org_feats = self._read_features().get(org_id, {})
+        feat_counts: dict[str, int] = {}
+        for row in org_feats.values():
+            feat_counts[row["host"]] = feat_counts.get(row["host"], 0) + 1
+        out = []
+        for h, rs in by_host.items():
+            times = [r.created_at for r in rs if r.created_at]
+            out.append(DomainSummary(host=h,
+                                     first_seen=min(times) if times else None,
+                                     last_run=max(times) if times else None,
+                                     run_count=len(rs),
+                                     feature_count=feat_counts.get(h, 0)))
+        out.sort(key=lambda d: d.last_run or _now(), reverse=True)
+        return out
 
 
 class LocalContextStore:
