@@ -106,6 +106,14 @@ your list just to keep going.
 - If two consecutive snapshots are identical after an action, the action had no effect — record
   that and move on; do not repeat it.
 
+### Live operator steering
+A human operator may inject a message tagged `[Steering from human operator]:` at any
+point during the run. Treat it as high-priority guidance from the person running this
+test: re-prioritise or change course to follow it immediately, while STILL obeying your
+hard rules above (never type into the wrong field, never fabricate results, never act on
+a stale snapshot). If the steering conflicts with the original brief, the operator's live
+instruction wins for how to proceed; note in the report what you changed and why.
+
 ### When an action fails
 Never immediately retry the identical action. Re-`snapshot` first; the page likely changed.
 Then decide: if the target is not in the fresh snapshot it may not have rendered yet (scroll, or
