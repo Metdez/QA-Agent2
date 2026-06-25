@@ -204,9 +204,15 @@ async def list_runs(
     org: str = Depends(require_user),
     store=Depends(get_run_store),
 ) -> dict:
-    runs = await store.list_runs(org)
     if host is not None:
-        runs = [r for r in runs if normalize_host(r.url) == host]
+        # Filter by domain; raise the limit so the per-domain count matches /domains
+        # (which aggregates up to 10k), and re-normalize the param so direct API
+        # callers passing a mixed-case host still match.
+        host = normalize_host(host)
+        runs = [r for r in await store.list_runs(org, limit=10_000)
+                if normalize_host(r.url) == host]
+    else:
+        runs = await store.list_runs(org)
     return {"runs": [
         {"id": r.id, "url": r.url, "status": r.status, "summary": r.summary,
          "passed": r.passed, "total": r.total, "defect_count": r.defect_count,
