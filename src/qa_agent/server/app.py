@@ -93,6 +93,14 @@ def _client_ip(request: Request) -> str:
 def health(request: Request) -> dict:
     return {"status": "ok", "store": request.app.state.store_kind}
 
+
+@app.get("/config")
+def public_config() -> dict:
+    """Public client config for the SPA (supabase-js). Exposes ONLY the anon/public
+    values — never the service-role key or JWT secret."""
+    s = get_settings()
+    return {"supabase_url": s.supabase_url, "supabase_anon_key": s.supabase_anon_key}
+
 _STATIC = Path(__file__).resolve().parent / "static"
 app.mount("/static", StaticFiles(directory=str(_STATIC)), name="static")
 

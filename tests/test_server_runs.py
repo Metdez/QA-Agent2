@@ -258,6 +258,12 @@ def test_demo_run_rate_limited(client, monkeypatch):
         app.state.demo_limiter = prev
 
 
+def test_config_exposes_only_public_keys(client):
+    body = client.get("/config").json()
+    # Exactly the two public values — never the service-role key or JWT secret.
+    assert set(body) == {"supabase_url", "supabase_anon_key"}
+
+
 def test_demo_rate_limit_ignores_spoofed_leftmost_xff(client, monkeypatch):
     async def _fake_run_qa(url, brief, creds, settings, *, run_store, context_store,
                            org_id, run_id, agent_factory=None, email_account=None):
