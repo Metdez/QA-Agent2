@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
 from qa_agent.auth import current_org, require_user, DEMO_ORG_ID
+from qa_agent.urls import normalize_host
 from qa_agent.ratelimit import RateLimiter
 from qa_agent.steering import STEER_CHANNELS, build_decision
 from qa_agent.config import Settings, get_settings
@@ -198,13 +199,37 @@ async def start_run(
 
 
 @app.get("/runs")
-async def list_runs(org: str = Depends(require_user), store=Depends(get_run_store)) -> dict:
+async def list_runs(
+    host: str | None = None,
+    org: str = Depends(require_user),
+    store=Depends(get_run_store),
+) -> dict:
     runs = await store.list_runs(org)
+    if host is not None:
+        runs = [r for r in runs if normalize_host(r.url) == host]
     return {"runs": [
         {"id": r.id, "url": r.url, "status": r.status, "summary": r.summary,
          "passed": r.passed, "total": r.total, "defect_count": r.defect_count,
          "created_at": r.created_at.isoformat() if r.created_at else None}
         for r in runs]}
+
+
+@app.get("/domains")
+async def domains(org: str = Depends(require_user), store=Depends(get_run_store)) -> dict:
+    ds = await store.list_domains(org)
+    return {"domains": [
+        {"host": d.host, "run_count": d.run_count, "feature_count": d.feature_count,
+         "first_seen": d.first_seen.isoformat() if d.first_seen else None,
+         "last_run": d.last_run.isoformat() if d.last_run else None} for d in ds]}
+
+
+@app.get("/domains/{host}/features")
+async def domain_features(host: str, org: str = Depends(require_user), store=Depends(get_run_store)) -> dict:
+    fs = await store.list_features(org, host)
+    return {"features": [
+        {"name": f.name, "status": f.status, "run_count": f.run_count,
+         "last_run_at": f.last_run_at.isoformat() if f.last_run_at else None,
+         "first_tested_at": f.first_tested_at.isoformat() if f.first_tested_at else None} for f in fs]}
 
 
 @app.get("/events/{run_id}")
