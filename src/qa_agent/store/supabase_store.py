@@ -46,6 +46,7 @@ def _row_to_record(d: dict) -> RunRecord:
         report=d.get("report"),
         created_at=_ts(d.get("created_at")),
         finished_at=_ts(d.get("finished_at")),
+        steel_session_id=d.get("steel_session_id"),
     )
 
 
@@ -68,6 +69,7 @@ class SupabaseRunStore:
             "url": rec.url,
             "brief": rec.brief,
             "status": rec.status,
+            "steel_session_id": rec.steel_session_id,
         }
         await self._run(lambda: self._c.table("runs").insert(payload).execute())
 
@@ -122,6 +124,14 @@ class SupabaseRunStore:
             .execute()
         )
         return len(r.data or [])
+
+    async def set_steel_session_id(self, run_id: str, steel_session_id: str) -> None:
+        await self._run(
+            lambda: self._c.table("runs")
+            .update({"steel_session_id": steel_session_id})
+            .eq("id", run_id)
+            .execute()
+        )
 
     async def append_event(self, run_id: str, event: dict) -> None:  # noqa: ARG002
         # Deliberate no-op — see module docstring.

@@ -47,6 +47,7 @@ class LocalRunStore:
             "total": rec.total, "defect_count": rec.defect_count, "report": rec.report,
             "created_at": rec.created_at.isoformat() if rec.created_at else None,
             "finished_at": rec.finished_at.isoformat() if rec.finished_at else None,
+            "steel_session_id": rec.steel_session_id,
         }
         fd, tmp = tempfile.mkstemp(dir=str(d), suffix=".tmp")
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -64,6 +65,7 @@ class LocalRunStore:
             total=d.get("total"), defect_count=d.get("defect_count"), report=d.get("report"),
             created_at=datetime.fromisoformat(d["created_at"]) if d.get("created_at") else None,
             finished_at=datetime.fromisoformat(d["finished_at"]) if d.get("finished_at") else None,
+            steel_session_id=d.get("steel_session_id"),
         )
 
     async def create_run(self, rec: RunRecord) -> None:
@@ -83,6 +85,13 @@ class LocalRunStore:
             rec.passed = report.get("passed")
             rec.total = report.get("total")
             rec.defect_count = len(report.get("defects", []) or [])
+        self._write_meta(rec)
+
+    async def set_steel_session_id(self, run_id: str, steel_session_id: str) -> None:
+        rec = self._read_meta(run_id)
+        if rec is None:
+            return
+        rec.steel_session_id = steel_session_id
         self._write_meta(rec)
 
     async def get_run(self, org_id: str, run_id: str) -> RunRecord | None:

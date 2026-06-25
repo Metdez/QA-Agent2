@@ -16,3 +16,4 @@ class RunRecord:
     report: dict | None = None
     created_at: datetime | None = None
     finished_at: datetime | None = None
+    steel_session_id: str | None = None
