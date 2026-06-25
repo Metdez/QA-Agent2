@@ -47,8 +47,11 @@ updated to authenticate rather than silently broken.
 The static file shouldn't embed keys; `GET /config` returns only the public
 `supabase_url` + `supabase_anon_key` (never the service-role/JWT secret).
 
-## D9 — Execution mode: TBD
-Subagent-driven (fresh agent per task) vs inline batch execution — pending Zack's pick.
+## D9 — Execution mode: subagent-driven (2026-06-25)
+Zack's pick. Fresh implementer subagent per plan task + two-stage review (spec
+compliance, then code quality) before each task is marked done. Continuous execution
+(no check-in between tasks). Mechanical tasks use a cheap model; integration/judgment
+tasks a standard model; final review the most capable.
 
 ## D10 — Hybrid script-gen approach: TBD (lead identified) (2026-06-25)
 A `playwright/` clone at the project root ships Playwright's official plan/generate/heal

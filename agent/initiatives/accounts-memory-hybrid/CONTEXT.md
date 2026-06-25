@@ -41,6 +41,10 @@
   bearer via `supabase.auth.getSession()` **per fetch** (auto-refreshes), never cache.
 - **Supabase Redirect URLs allowlist** must include localhost + Railway or reset emails
   are rejected.
+- **FastAPI `Header(default=None)` sentinel** — a dependency param with `Header(default=None)`
+  only resolves to `None` through DI. A *direct* no-arg call (`await current_org()`, as the
+  tests do) receives the `Header(None)` FieldInfo sentinel, not `None`. Guard with
+  `isinstance(authorization, str)`, not a truthiness/`None` check (found in T2).
 - **Single worker only** (`workers=1`) — the in-process demo `RateLimiter` and the live
   `_QUEUES` rely on it. See [../../knowledge/no-multi-worker.md](../../knowledge/no-multi-worker.md).
 - **Ephemeral FS** — `.runs/` wiped on redeploy; records/artifacts survive via Supabase.
