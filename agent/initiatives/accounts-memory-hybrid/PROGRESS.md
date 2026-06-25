@@ -95,3 +95,11 @@ Plan: [../../../docs/superpowers/plans/2026-06-25-user-accounts.md](../../../doc
   `_features.json`. Domains derived from `runs` (no schema change). Read endpoints
   `/domains` + `/domains/{host}/features` authed-only. Recorded in knowledge/feature-registry.md
   + agent/maps/qa-agent.md + updated initiative status. Ready for sub-project 3 de-risk.
+- **2026-06-25** — Memory built via specialists (urls→python-pro, store→python-pro/postgres-pro,
+  runner→backend-developer, api→fastapi-developer, ui→frontend-developer, docs→documentation-engineer).
+  Live Supabase E2E proved upsert/dedup/status against the real `features` table. Final opus
+  whole-branch review (merge-after-fixes) caught 2 envelope bugs — `loadHistory` + the domains
+  Runs list did `runs = await r.json()` but `/runs` returns `{runs:[...]}` → history + per-domain
+  runs silently empty (also fixed the accounts history panel); plus status badge `'done'` vs
+  `'finished'`. Fixed (`1d366f3`) + `/runs?host` limit/normalize (`fdb9eb0`). 222 pass.
+  Sub-project 2 review-complete on `feature/domain-memory`.
