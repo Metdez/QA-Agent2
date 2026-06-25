@@ -110,6 +110,9 @@
 
   <img id="live" alt="live browser view"
        style="display:none;width:100%;margin-top:.9rem;border:1px solid #e5e7eb;border-radius:8px" />
+  <!-- Steel runs stream a smooth 25fps WebRTC viewer here (replaces the MJPEG img above). -->
+  <iframe id="steelview" title="live browser view" sandbox="allow-scripts allow-same-origin"
+          style="display:none;width:100%;height:600px;margin-top:.9rem;border:1px solid #e5e7eb;border-radius:8px"></iframe>
 
   <div id="log"></div>
 
@@ -118,10 +121,14 @@
     const statusBar = document.getElementById('status-bar');
     const goBtn = document.getElementById('go');
     const liveEl = document.getElementById('live');
+    const steelEl = document.getElementById('steelview');
 
     // Start/stop the live MJPEG browser view. Clearing src closes the streaming connection.
     function startLive(id) { liveEl.src = '/live/' + id; liveEl.style.display = 'block'; }
     function stopLive() { liveEl.src = ''; liveEl.style.display = 'none'; }
+    // Steel runs: swap the MJPEG img for Steel's smooth WebRTC viewer iframe.
+    function showSteel(url) { stopLive(); steelEl.src = url; steelEl.style.display = 'block'; }
+    function hideSteel() { steelEl.src = ''; steelEl.style.display = 'none'; }
 
     const ctxEl = document.getElementById('master_context');
     const ctxStatus = document.getElementById('context-status');
@@ -264,9 +271,13 @@
       es.onmessage = (e) => {
         const ev = JSON.parse(e.data);
         add(ev);
+        if (ev.type === 'live_view' && ev.url) {
+          showSteel(ev.url);  // Steel run: switch to the smooth WebRTC viewer
+        }
         if (ev.type === 'run_finished') {
           es.close();
           stopLive();
+          hideSteel();
           goBtn.disabled = false;
           statusBar.textContent = 'Run ' + run_id.slice(0, 8) + ' finished.';
           // Report routes are keyed by the run id. The runner now reuses the /run run_id as its
@@ -288,6 +299,7 @@
       es.onerror = () => {
         es.close();
         stopLive();
+        hideSteel();
         goBtn.disabled = false;
         statusBar.textContent = 'Connection lost.';
       };
