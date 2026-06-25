@@ -22,7 +22,6 @@ def _should_gate_click(req) -> bool:
 
 def build_agent(session: BrowserSession, settings: Settings):
     """Assemble the DeepAgents QA agent bound to a live BrowserSession."""
-    tools = make_browser_tools(session, settings)
     interrupt_on = None
     if settings.enable_steering:
         interrupt_on = {
@@ -31,6 +30,9 @@ def build_agent(session: BrowserSession, settings: Settings):
                 when=_should_gate_click,
             )
         }
+    # Couple the tool's block-bypass to the gate from a single value: the tool only skips
+    # its hard block when the approval gate is actually installed. They cannot desync.
+    tools = make_browser_tools(session, settings, gate_risky_clicks=interrupt_on is not None)
     return create_deep_agent(
         model=build_model(settings),
         tools=tools,

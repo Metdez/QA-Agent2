@@ -193,7 +193,7 @@ async def test_action_on_stale_ref_returns_reobserve_error(tmp_path, fixture_bas
         await session.stop()
 
 
-async def test_click_block_is_bypassed_when_steering_on(monkeypatch):
+async def test_click_block_is_bypassed_when_gate_installed(monkeypatch):
     monkeypatch.setenv("OPENROUTER", "k")
     from types import SimpleNamespace
     from qa_agent.config import Settings
@@ -207,10 +207,26 @@ async def test_click_block_is_bypassed_when_steering_on(monkeypatch):
             clicked["n"] += 1
 
     session = SimpleNamespace(resolve_ref=lambda ref: _Loc())
-    tools = {t.name: t for t in make_browser_tools(session, settings)}
+    # gate_risky_clicks=True == "the approval gate is installed upstream" -> don't double-block.
+    tools = {t.name: t for t in make_browser_tools(session, settings, gate_risky_clicks=True)}
     out = await tools["click"].ainvoke({"ref": "s1-e0", "description": "Delete project"})
     assert "BLOCKED" not in out
     assert clicked["n"] == 1
+
+
+async def test_click_fails_closed_without_gate(monkeypatch):
+    """Fail-closed: even with steering enabled in settings, the tool hard-blocks a
+    destructive click unless the caller proves the gate is installed (gate_risky_clicks)."""
+    monkeypatch.setenv("OPENROUTER", "k")
+    from types import SimpleNamespace
+    from qa_agent.config import Settings
+    from qa_agent.browser.tools import make_browser_tools
+
+    settings = Settings(enable_steering=True, allow_destructive=False)
+    session = SimpleNamespace(resolve_ref=lambda ref: SimpleNamespace())
+    tools = {t.name: t for t in make_browser_tools(session, settings)}  # default gate=False
+    out = await tools["click"].ainvoke({"ref": "s1-e0", "description": "Delete project"})
+    assert "BLOCKED" in out
 
 
 async def test_click_still_blocks_when_steering_off(monkeypatch):

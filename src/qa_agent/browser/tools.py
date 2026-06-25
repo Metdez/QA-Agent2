@@ -52,8 +52,16 @@ def _is_closed_page(e: Exception) -> bool:
     return "has been closed" in str(e).lower()
 
 
-def make_browser_tools(session: BrowserSession, settings: Settings) -> list:
-    """Return DeepAgents-compatible tools bound to one BrowserSession."""
+def make_browser_tools(
+    session: BrowserSession, settings: Settings, gate_risky_clicks: bool = False
+) -> list:
+    """Return DeepAgents-compatible tools bound to one BrowserSession.
+
+    `gate_risky_clicks` must be True ONLY when the caller has actually installed the
+    human-approval gate (interrupt_on) for the `click` tool — it tells `click` not to
+    hard-block destructive/outbound clicks because they are gated upstream. It defaults
+    to False (fail-closed): any caller that does not prove the gate is installed gets the
+    original hard block, so the bypass can never be on without the gate."""
 
     async def navigate(url: str) -> str:
         """Navigate the browser to an absolute URL."""
@@ -126,10 +134,11 @@ def make_browser_tools(session: BrowserSession, settings: Settings) -> list:
         if locator is None:
             return _STALE
         action_type = classify_action(description)
-        # When steering is on, destructive/outbound clicks pause for human approval at the
-        # agent layer (interrupt_on) BEFORE this tool runs — so an approved click must not be
-        # re-blocked here. When steering is off, keep the original hard block.
-        if not settings.enable_steering and not is_allowed(action_type, settings):
+        # Fail-closed: only skip the hard block when the human-approval gate is proven
+        # installed (gate_risky_clicks). The gate's middleware short-circuits rejected
+        # clicks before this tool runs, so a destructive click reaches here only when a
+        # human approved it (or it was classified safe). Without the gate, hard-block.
+        if not gate_risky_clicks and not is_allowed(action_type, settings):
             return f"BLOCKED ({action_type}): '{description}' is non-destructive-policy protected. Skipped."
         try:
             await locator.click()
