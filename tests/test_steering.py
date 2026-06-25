@@ -34,3 +34,14 @@ def test_build_decision_edit_wraps_args():
 def test_build_decision_rejects_unknown_type():
     with pytest.raises(ValueError):
         build_decision("frobnicate", None, None)
+
+
+def test_channel_drain_messages():
+    ch = SteerChannel(org="o")
+    assert ch.messages == []
+    assert ch.drain_messages() == []
+    ch.messages.append("go to checkout")
+    ch.messages.append("ignore the banner")
+    drained = ch.drain_messages()
+    assert drained == ["go to checkout", "ignore the banner"]
+    assert ch.messages == []  # drain empties the queue

@@ -18,6 +18,14 @@ class SteerChannel:
         self.org = org
         self.queue: asyncio.Queue = asyncio.Queue()
         self.awaiting: bool = False
+        self.messages: list[str] = []  # free-form steering text injected before next model call
+
+    def drain_messages(self) -> list[str]:
+        """Pop and return all queued free-form steering messages (FIFO). Single event loop,
+        so no lock needed: POST /steer/.../message appends, the steer middleware drains."""
+        msgs = self.messages
+        self.messages = []
+        return msgs
 
 
 # run_id -> SteerChannel. Populated/popped by runner.run_qa, read by POST /steer.
