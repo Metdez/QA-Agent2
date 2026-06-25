@@ -69,6 +69,33 @@ async def test_current_org_returns_uid_for_valid_token(monkeypatch):
         get_settings.cache_clear()
 
 
+async def test_current_org_accepts_cookie_token(monkeypatch):
+    monkeypatch.setenv("SUPABASE_JWT_SECRET", _SECRET)
+    get_settings.cache_clear()
+    try:
+        # No Authorization header; token arrives via the cookie (EventSource/img/iframe path).
+        assert await current_org(None, _token(sub="cook")) == "cook"
+    finally:
+        get_settings.cache_clear()
+
+
+async def test_current_org_header_takes_precedence_over_cookie(monkeypatch):
+    monkeypatch.setenv("SUPABASE_JWT_SECRET", _SECRET)
+    get_settings.cache_clear()
+    try:
+        assert await current_org(f"Bearer {_token(sub='hdr')}", _token(sub="cook")) == "hdr"
+    finally:
+        get_settings.cache_clear()
+
+
+async def test_current_org_cookie_garbage_is_demo():
+    assert await current_org(None, "not.a.jwt") == DEMO_ORG_ID
+
+
+async def test_current_org_no_header_no_cookie_is_demo():
+    assert await current_org(None, None) == DEMO_ORG_ID
+
+
 async def test_require_user_blocks_demo():
     with pytest.raises(HTTPException) as e:
         await require_user(DEMO_ORG_ID)

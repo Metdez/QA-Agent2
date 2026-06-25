@@ -5,7 +5,7 @@ demo tenant. `require_user` gates authed-only routes.
 Endpoint signatures do not change — they already Depends(current_org)."""
 
 import jwt
-from fastapi import Depends, Header, HTTPException
+from fastapi import Cookie, Depends, Header, HTTPException
 
 from qa_agent.config import get_settings
 
@@ -27,13 +27,25 @@ def verify_supabase_token(token: str, secret: str) -> str | None:
     return sub if isinstance(sub, str) and sub else None
 
 
-async def current_org(authorization: str | None = Header(default=None)) -> str:
-    """FastAPI dependency. Verified bearer token -> the user's uid; otherwise the
-    demo tenant. Called with no args (tests) -> demo tenant."""
-    # `authorization` is a str under FastAPI DI, but a Header() sentinel on a bare
-    # no-arg call (tests) — isinstance guards both paths to the demo fallback.
+async def current_org(
+    authorization: str | None = Header(default=None),
+    access_token: str | None = Cookie(default=None),
+) -> str:
+    """FastAPI dependency. Verified Supabase token -> the user's uid; otherwise the
+    demo tenant. The token may arrive in the Authorization header (fetch/XHR) OR an
+    `access_token` cookie — the cookie path exists because browser-native GET loads
+    (EventSource for /events, <img> for /live, iframe for /report) cannot send an
+    Authorization header. Header takes precedence. Called with no args (tests) ->
+    demo tenant."""
+    # Under FastAPI DI these resolve to str|None; on a bare no-arg call (tests) they
+    # are Header()/Cookie() sentinels — isinstance guards both to the demo fallback.
+    token: str | None = None
     if isinstance(authorization, str) and authorization.lower().startswith("bearer "):
-        uid = verify_supabase_token(authorization[7:].strip(), get_settings().supabase_jwt_secret)
+        token = authorization[7:].strip()
+    elif isinstance(access_token, str) and access_token:
+        token = access_token
+    if token:
+        uid = verify_supabase_token(token, get_settings().supabase_jwt_secret)
         if uid:
             return uid
     return DEMO_ORG_ID
