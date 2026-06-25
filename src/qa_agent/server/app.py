@@ -73,11 +73,19 @@ def get_context_store(request: Request):
 
 
 def _client_ip(request: Request) -> str:
-    """Best-effort client IP. Behind Railway's proxy the real IP is the first
-    X-Forwarded-For hop; fall back to the socket peer."""
+    """Client key for the demo rate limit. The LEFTMOST X-Forwarded-For entry is
+    client-supplied and spoofable; trust only the rightmost hop, which our proxy
+    (Railway edge) appends from the connection it actually saw. Fall back to the
+    socket peer.
+    # ponytail: soft demo throttle, NOT a security boundary — the hard control is
+    # auth. Assumes a single trusted proxy (Railway); if more proxies are added,
+    # skip N hops from the right or move the gate to a server-issued session cookie.
+    """
     xff = request.headers.get("x-forwarded-for")
     if xff:
-        return xff.split(",")[0].strip()
+        hops = [h.strip() for h in xff.split(",") if h.strip()]
+        if hops:
+            return hops[-1]
     return request.client.host if request.client else "unknown"
 
 

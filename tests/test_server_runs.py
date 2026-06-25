@@ -246,10 +246,33 @@ def test_demo_run_rate_limited(client, monkeypatch):
         yield {"type": "run_started", "thread_id": run_id, "url": url}
 
     monkeypatch.setattr(app_module, "run_qa", _fake_run_qa)
-    # Force a tiny limit for the demo tenant.
+    prev = app.state.demo_limiter
     app.state.demo_limiter = RateLimiter(limit=1, window_s=1000)
+    try:
+        r1 = client.post("/run", json={"url": "https://example.com/x"})
+        assert r1.status_code == 200
+        r2 = client.post("/run", json={"url": "https://example.com/x"})
+        assert r2.status_code == 429
+        assert "sign up" in r2.json()["detail"]
+    finally:
+        app.state.demo_limiter = prev
 
-    r1 = client.post("/run", json={"url": "https://example.com/x"})
-    assert r1.status_code == 200
-    r2 = client.post("/run", json={"url": "https://example.com/x"})
-    assert r2.status_code == 429
+
+def test_demo_rate_limit_ignores_spoofed_leftmost_xff(client, monkeypatch):
+    async def _fake_run_qa(url, brief, creds, settings, *, run_store, context_store,
+                           org_id, run_id, agent_factory=None, email_account=None):
+        yield {"type": "run_started", "thread_id": run_id, "url": url}
+
+    monkeypatch.setattr(app_module, "run_qa", _fake_run_qa)
+    prev = app.state.demo_limiter
+    app.state.demo_limiter = RateLimiter(limit=1, window_s=1000)
+    try:
+        # Same trusted (rightmost) hop 9.9.9.9; attacker rotates the leftmost value.
+        r1 = client.post("/run", json={"url": "https://example.com/x"},
+                         headers={"X-Forwarded-For": "1.1.1.1, 9.9.9.9"})
+        r2 = client.post("/run", json={"url": "https://example.com/x"},
+                         headers={"X-Forwarded-For": "2.2.2.2, 9.9.9.9"})
+        assert r1.status_code == 200
+        assert r2.status_code == 429   # spoofing the leftmost did NOT create a new bucket
+    finally:
+        app.state.demo_limiter = prev
