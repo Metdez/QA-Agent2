@@ -87,3 +87,33 @@ def test_index_contains_master_context_section(monkeypatch):
     assert 'id="master_context"' in html
     assert 'id="save-context"' in html
     assert "Master context" in html
+
+
+def test_steer_404_for_unknown_run(client):
+    r = client.post("/steer/nope", json={"decision": "approve"})
+    assert r.status_code == 404
+
+
+def test_steer_409_when_not_awaiting(client):
+    from qa_agent.auth import DEFAULT_ORG_ID
+    from qa_agent.steering import SteerChannel, STEER_CHANNELS
+    STEER_CHANNELS["r-wait"] = SteerChannel(DEFAULT_ORG_ID)  # awaiting defaults False
+    try:
+        r = client.post("/steer/r-wait", json={"decision": "approve"})
+        assert r.status_code == 409
+    finally:
+        STEER_CHANNELS.pop("r-wait", None)
+
+
+def test_steer_delivers_decision_when_awaiting(client):
+    from qa_agent.auth import DEFAULT_ORG_ID
+    from qa_agent.steering import SteerChannel, STEER_CHANNELS
+    ch = SteerChannel(DEFAULT_ORG_ID)
+    ch.awaiting = True
+    STEER_CHANNELS["r-go"] = ch
+    try:
+        r = client.post("/steer/r-go", json={"decision": "respond", "message": "go to checkout"})
+        assert r.status_code == 200
+        assert ch.queue.get_nowait() == {"type": "respond", "message": "go to checkout"}
+    finally:
+        STEER_CHANNELS.pop("r-go", None)

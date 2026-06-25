@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
 from qa_agent.auth import current_org
+from qa_agent.steering import STEER_CHANNELS, build_decision
 from qa_agent.config import Settings, get_settings
 from qa_agent.dispatcher import LocalDispatcher
 from qa_agent.inbox import EmailAccount
@@ -82,6 +83,12 @@ _LIVE_WAIT_S = 20.0   # seconds to wait for a dispatched run's browser to regist
 
 class ContextBody(BaseModel):
     context: str
+
+
+class SteerBody(BaseModel):
+    decision: str  # approve | edit | reject | respond
+    message: str | None = None
+    edited_args: dict | None = None
 
 
 class RunRequest(BaseModel):
@@ -202,6 +209,23 @@ async def events(
             yield {"data": json.dumps(ev)}
 
     return EventSourceResponse(_gen())
+
+
+@app.post("/steer/{run_id}")
+async def steer(run_id: str, body: SteerBody, org: str = Depends(current_org)) -> dict:
+    """Deliver a human decision to a paused run. 404 unknown/foreign run (IDOR), 409 if the
+    run is not currently awaiting input, 400 on a malformed decision."""
+    ch = STEER_CHANNELS.get(run_id)
+    if ch is None or ch.org != org:
+        raise HTTPException(status_code=404)
+    if not ch.awaiting:
+        raise HTTPException(status_code=409, detail="run is not awaiting input")
+    try:
+        decision = build_decision(body.decision, body.message, body.edited_args)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    ch.queue.put_nowait(decision)
+    return {"ok": True}
 
 
 @app.get("/live/{run_id}")
