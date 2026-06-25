@@ -603,7 +603,7 @@
       try {
         const r = await fetch('/runs', { headers: hdrs });
         if (!r.ok) return;
-        runs = await r.json();
+        ({ runs } = await r.json());
       } catch (e) { return; }
 
       const panel = document.getElementById('history-panel');
@@ -614,7 +614,7 @@
         return;
       }
       list.innerHTML = runs.map(run => {
-        const statusClass = run.status === 'done' ? 'done'
+        const statusClass = run.status === 'finished' ? 'done'
                           : run.status === 'error' ? 'error' : 'running';
         const ts = run.created_at
           ? new Date(run.created_at).toLocaleString(undefined, { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' })
@@ -687,7 +687,7 @@
 
           let features = [], runs = [];
           try { if (featRes.ok) ({ features } = await featRes.json()); } catch (e) {}
-          try { if (runsRes.ok) runs = await runsRes.json(); } catch (e) {}
+          try { if (runsRes.ok) ({ runs } = await runsRes.json()); } catch (e) {}
 
           const statusClass = st => st === 'passing' ? 'passing' : st === 'failing' ? 'failing' : 'blocked';
 
@@ -704,7 +704,7 @@
           const runsHtml = runs.length === 0
             ? '<div class="dr-meta" style="font-size:.75rem">No runs for this domain.</div>'
             : runs.map(run => {
-                const sc = run.status === 'done' ? 'done' : run.status === 'error' ? 'error' : 'running';
+                const sc = run.status === 'finished' ? 'done' : run.status === 'error' ? 'error' : 'running';
                 return '<div class="history-item" style="cursor:pointer" data-tid="' + esc(run.id) + '">' +
                   '<span class="hi-url">' + esc(run.url || run.id || '') + '</span>' +
                   '<span class="hi-status ' + sc + '">' + esc(run.status || '') + '</span>' +
