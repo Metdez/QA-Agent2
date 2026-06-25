@@ -1,0 +1,51 @@
+# Decisions
+
+> Running decision log for the initiative. Append, don't rewrite — if a decision
+> changes, add a new dated entry that supersedes the old one and note which. Each
+> entry: the call, the why, and any ceiling/upgrade path.
+
+## D1 — Build order: Accounts → Memory → Hybrid (2026-06-25)
+`user_id` must exist in the schema before Memory/Hybrid write rows; retrofitting a
+tenant column later is a painful migration. Accounts is also the most self-contained
+and the auth seam is half-built. Hybrid is biggest + riskiest, so it goes last.
+
+## D2 — Stay on Supabase; do **not** add SurrealDB (2026-06-25)
+Data is plainly relational (User→Domain→Feature→Script→Run). Supabase Auth gives
+email/password + forgot-password for free, and Postgres + Storage + RLS seams already
+exist in code. SurrealDB's multi-model/graph/vector/edge pitch solves problems we
+don't have here; a second database is cost for zero benefit on this workload.
+
+## D3 — Demo lane stays open (2026-06-25)
+Zack's call. Anonymous visitors can run + watch one test (rate-limited); history and
+memory require login. Keeps the current open-access demo value and gives a natural
+upsell. Backward-compatible: the old fixed default org becomes the demo tenant.
+(Supersedes the earlier "gate everything" recommendation.)
+
+## D4 — Tenant model: one user = one tenant, reuse `org_id` = auth uid (2026-06-25)
+No schema rename, no custom `users` table — Supabase `auth.users` IS the `User`
+entity. Every existing `org_id`-scoped table/endpoint keeps working; the value
+flowing through `current_org()` just becomes a real uid. Teams stay out of scope;
+when they come, a real org layer sits above the user.
+
+## D5 — JWT verification: local HS256 via PyJWT against `SUPABASE_JWT_SECRET` (2026-06-25)
+No per-request network call. Confirmed appropriate: `supabase/config.toml` has
+`signing_keys_path` commented out (symmetric signing) and `jwt_expiry = 3600`.
+**Ceiling:** if the project moves to asymmetric signing keys, swap to JWKS
+verification — same `current_org()` body, no caller changes.
+
+## D6 — RLS stance unchanged for v1: app-layer enforcement (2026-06-25)
+Tables stay RLS-on / no-policy; backend holds the service-role key and isolates by
+`org_id` via the now-real `current_org()`. Sound because the uid comes from a verified
+JWT. Per-user RLS policies remain named deferred work (defense-in-depth).
+
+## D7 — `require_user` compares `org == DEMO_ORG_ID` (no separate anonymous flag) (2026-06-25)
+Simpler than threading a flag through; same behavior. Gating `/runs` with it changes
+that route's contract (anonymous → 401), so the existing anonymous `/runs` tests are
+updated to authenticate rather than silently broken.
+
+## D8 — Anon key reaches the SPA via a `/config` endpoint, not hard-coded (2026-06-25)
+The static file shouldn't embed keys; `GET /config` returns only the public
+`supabase_url` + `supabase_anon_key` (never the service-role/JWT secret).
+
+## D9 — Execution mode: TBD
+Subagent-driven (fresh agent per task) vs inline batch execution — pending Zack's pick.

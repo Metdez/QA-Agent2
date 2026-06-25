@@ -1,0 +1,62 @@
+# Context — how this fits the codebase
+
+> The codebase seams, files, gotchas, and env this initiative touches. Add to it as
+> we learn. Big-picture map lives at [../../maps/qa-agent.md](../../maps/qa-agent.md).
+
+## Auth seam (the heart of sub-project 1)
+
+- `src/qa_agent/auth.py` — today `current_org()` returns a fixed `DEFAULT_ORG_ID`.
+  Becomes: verify bearer JWT → uid, else `DEMO_ORG_ID` (= the old default). Add
+  `require_user()` for authed-only routes.
+- All 13 routes in `src/qa_agent/server/app.py` already `Depends(current_org)`, so
+  real auth is concentrated in that one function — no per-route rewiring except
+  swapping `/runs` to `Depends(require_user)`.
+- `current_org()` must stay **callable with no args** (existing `tests/test_auth.py`
+  does `await current_org()`), so the auth header is an optional `Header(default=None)`.
+
+## Persistence
+
+- `src/qa_agent/store/` — `RunStore`/`ContextStore` protocols; everything is already
+  `org_id`-scoped. Reusing `org_id` as the auth uid means **no store changes** for
+  Accounts. Memory (sub-project 2) adds new tables here.
+- DB migrations: `supabase/migrations/` (apply via `supabase db push`). `runs` +
+  `org_context` tables exist with **RLS on, no policies** (service-role bypasses).
+
+## Frontend
+
+- `src/qa_agent/server/static/index.html` — single self-contained file (HTML+CSS+
+  vanilla JS, no build step). The existing password fields are the **target app's**
+  creds (for the agent to log into the site under test), NOT user-account auth.
+- Auth UI added via supabase-js (CDN). Front-end agent owns the implementation
+  (project rule: use the front-end agent for front-end).
+
+## Gotchas / landmines
+
+- **Gating `/runs` breaks its anonymous tests** — `test_server_runs.py` calls `/runs`
+  with no auth and expects 200. They must be updated to authenticate (override
+  `current_org` to a non-demo uid). Tracked in plan T6.
+- **Reset-password tokens arrive in the URL fragment** (`#access_token…&type=recovery`),
+  not the query string — parse `location.hash.slice(1)`.
+- **Supabase token expiry = 1h** (`jwt_expiry = 3600`). Long runs cross it: attach the
+  bearer via `supabase.auth.getSession()` **per fetch** (auto-refreshes), never cache.
+- **Supabase Redirect URLs allowlist** must include localhost + Railway or reset emails
+  are rejected.
+- **Single worker only** (`workers=1`) — the in-process demo `RateLimiter` and the live
+  `_QUEUES` rely on it. See [../../knowledge/no-multi-worker.md](../../knowledge/no-multi-worker.md).
+- **Ephemeral FS** — `.runs/` wiped on redeploy; records/artifacts survive via Supabase.
+  See [../../knowledge/ephemeral-fs.md](../../knowledge/ephemeral-fs.md).
+- **Hybrid's hidden hard part** — the agent does NOT produce Playwright `.spec.ts`
+  today; it drives the browser via an ephemeral ref system (`s1-e0` refs). Generating a
+  robust, replayable script is the riskiest bet — de-risk with a spike before planning #3.
+
+## Env vars
+
+Existing: `OPENROUTER`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`.
+New (this initiative): `SUPABASE_JWT_SECRET` (HS256 verify), `QA_DEMO_RUN_LIMIT`,
+`QA_DEMO_RUN_WINDOW_S` (demo-lane rate limit knobs).
+
+## Test commands
+
+- Fast unit: `../.venv/bin/pytest -m "not browser"`
+- Single file: `../.venv/bin/pytest tests/test_auth.py -v`
+- `pytest.ini` sets `asyncio_mode = auto` (async tests need no decorator).

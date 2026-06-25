@@ -14,6 +14,10 @@
 
 - [status.md](status.md) — living project status, deploy state, open work
 
+## Initiatives — active multi-sub-project work
+
+- [initiatives/accounts-memory-hybrid/README.md](initiatives/accounts-memory-hybrid/README.md) — Accounts · Memory · Hybrid testing: living context hub (README/PROGRESS/DECISIONS/CONTEXT), updated as we build
+
 ## Knowledge — decisions, gotchas, lessons, conventions
 
 | Atom | Type | What |
