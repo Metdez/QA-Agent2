@@ -30,7 +30,8 @@
 | [public-url-open](knowledge/public-url-open.md) | decision | public URL has no auth gate by explicit decision; seam exists |
 | [finally-publish-order](knowledge/finally-publish-order.md) | lesson | runner persists in `finally`; emits `run_finished` before events.jsonl |
 | [dispatch-handoff](knowledge/dispatch-handoff.md) | convention | hand a dispatched subagent the master-space paths it needs — it starts blank |
-| [hitl-steering](knowledge/hitl-steering.md) | decision | HITL steering via LangGraph interrupt_on; stream-loop invariant, TTL fail-safe, fail-closed gate |
+| [hitl-steering](knowledge/hitl-steering.md) | decision | HITL steering — Phase 1: approval gates (interrupt_on); Phase 2: always-available free-form steering (SteerInjectionMiddleware) |
+| [5xx-attribution-feature-vs-navigation](knowledge/5xx-attribution-feature-vs-navigation.md) | decision | a 5xx is a defect only when feature-driven; a 5xx from raw navigate() to a deep URL is a navigation artifact, not a Fail |
 
 ## Design record (history) → docs/
 

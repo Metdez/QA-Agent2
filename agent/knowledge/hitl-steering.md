@@ -1,6 +1,6 @@
 ---
 name: hitl-steering
-description: Human-in-the-loop steering of live runs via LangGraph interrupt_on; design decisions and invariants
+description: Human-in-the-loop steering — Phase 1 approval gates (interrupt_on) and Phase 2 always-available free-form steering (SteerInjectionMiddleware)
 type: decision
 updated: 2026-06-25
 ---
@@ -60,11 +60,46 @@ Steering events are live-only. A paused run's mid-run events can't be replayed
 from `events.jsonl` on Supabase because that file is uploaded whole at finish —
 not streamed mid-run. See [[supabase-events-replay]].
 
+## Phase 2 — free-form steering (always-available)
+
+An operator can send guidance to a running agent at **any time**, not only at
+approval gates. No interrupt or pause/resume is involved.
+
+**Mechanism:** `SteerInjectionMiddleware` (`src/qa_agent/steer_middleware.py`),
+an `AgentMiddleware` whose `abefore_model` hook drains `SteerChannel.messages`
+before each model call and returns:
+
+```python
+{"messages": [HumanMessage("[Steering from human operator]: …")]}
+```
+
+The `add_messages` reducer appends this to graph state, so the next model turn
+sees the operator's text as high-priority guidance (system prompt block: "Live
+operator steering"). Latency is one tool cycle (~near-real-time).
+
+**thread_id resolution:** `langgraph.config.get_config()` inside `abefore_model`
+— raises `RuntimeError` outside a graph run, caught as a no-op.
+
+**Transport:** reuses `STEER_CHANNELS`. Free-form messages use `SteerChannel.messages`
+(a plain list, single-event-loop safe), distinct from the gate-decision `queue`
+used by Phase 1.
+
+**Endpoint:** `POST /steer/{run_id}/message` — IDOR-guarded, 404 unknown/foreign
+run, 400 on empty text, allowed any time the run is live. Echoes a `steer_message`
+event to the live SSE stream (live-only; not persisted to `events.jsonl` — named
+deferred). See [[supabase-events-replay]].
+
+**Gate-pause caveat:** while paused at a Phase 1 approval gate `abefore_model`
+doesn't fire, so a free-form message queued during a pause applies after the gate
+resolves.
+
+Full plan: `docs/superpowers/plans/2026-06-25-hitl-steering-freeform.md`
+
 ## Deferred (named, not built)
 
-- Free-form anytime chat / `ask_human` tool (not just pre-click pauses)
+- `steer_message` event persistence to `events.jsonl` / Supabase
 - `AsyncPostgresSaver` for durable pauses that survive a redeploy
-- Extending the gate to `navigate`, `type_text`, and `login` tools
+- Extending the Phase 1 gate to `navigate`, `type_text`, and `login` tools
 
 Full spec: `docs/superpowers/specs/2026-06-25-hitl-steering-design.md`
-Full plan: `docs/superpowers/plans/2026-06-25-hitl-steering.md`
+Full plan (Phase 1): `docs/superpowers/plans/2026-06-25-hitl-steering.md`
