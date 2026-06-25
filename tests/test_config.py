@@ -60,15 +60,17 @@ def test_steering_env_override(monkeypatch):
     assert s.steer_pause_ttl == 30.0
 
 
-def test_supabase_jwt_secret_and_demo_limits_default(monkeypatch):
+def test_demo_limits_default(monkeypatch):
     from qa_agent.config import Settings
     s = Settings()
-    assert s.supabase_jwt_secret == ""
     assert s.demo_run_limit == 3
     assert s.demo_run_window_s == 3600.0
 
 
-def test_supabase_jwt_secret_reads_env(monkeypatch):
+def test_demo_limits_read_env(monkeypatch):
     from qa_agent.config import Settings
-    monkeypatch.setenv("SUPABASE_JWT_SECRET", "shhh")
-    assert Settings().supabase_jwt_secret == "shhh"
+    monkeypatch.setenv("QA_DEMO_RUN_LIMIT", "7")
+    monkeypatch.setenv("QA_DEMO_RUN_WINDOW_S", "60")
+    s = Settings()
+    assert s.demo_run_limit == 7
+    assert s.demo_run_window_s == 60.0
