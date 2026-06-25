@@ -335,15 +335,21 @@ _JS = """
 """
 
 
-def render_html(report: QAReport, *, run_dir: Path, embed: bool) -> str:
+def render_html(report: QAReport, *, run_dir: Path, embed: bool, steel_session_id: str | None = None) -> str:
     overall = _overall_status(report)
     defects = "".join(_defect_html(d, run_dir, embed) for d in sorted(report.defects, key=lambda d: SEVERITY_ORDER[d.severity]))
     cases = "".join(_test_case_html(tc, run_dir, embed) for tc in report.test_cases)
     gaps = "".join(f"<li>{_esc(g)}</li>" for g in report.coverage_gaps)
+    recording = (
+        f'<iframe class="recording" src="https://api.steel.dev/v1/sessions/{_esc(steel_session_id)}/player?interactive=false"'
+        ' style="width:100%;height:480px;border:none" title="session replay"></iframe>'
+        if embed and steel_session_id else ""
+    )
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>QA Report — {_esc(report.url)}</title>
 <style>{_CSS}</style></head>
 <body>
+{recording}
 <header class="verdict st-{overall.lower()}">
   <span class="pill st-{overall.lower()}">{overall}</span>
   <span class="score">{report.passed}/{report.total} flows passed</span>

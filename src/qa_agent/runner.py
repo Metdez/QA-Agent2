@@ -69,7 +69,7 @@ def _save_report(run_dir: Path, last_message: str | None, structured) -> None:
         (run_dir / "report.json").write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
 
 
-def _save_html_report(run_dir: Path) -> None:
+def _save_html_report(run_dir: Path, steel_session_id: str | None = None) -> None:
     """Best-effort: render the standalone interactive HTML report from report.json.
     Never breaks a run — a failure here just means report.json is still available."""
     rj = run_dir / "report.json"
@@ -78,7 +78,8 @@ def _save_html_report(run_dir: Path) -> None:
     try:
         report = QAReport.model_validate_json(rj.read_text(encoding="utf-8"))
         (run_dir / "report.html").write_text(
-            render_html(report, run_dir=run_dir, embed=True), encoding="utf-8"
+            render_html(report, run_dir=run_dir, embed=True, steel_session_id=steel_session_id),
+            encoding="utf-8",
         )
     except Exception as exc:
         log.warning("could not write report.html: %s", exc)
@@ -299,7 +300,7 @@ async def run_qa(
             log.debug("run %s: suppressed benign 4xx — requests=%s", thread_id[:8], benign_req)
             yield _emit({"type": "qa_noise_suppressed", "benign_requests": len(benign_req)})
         _save_report(run_dir, last_message, None)
-        _save_html_report(run_dir)
+        _save_html_report(run_dir, steel_session_id=session._steel.id if session._steel is not None else None)
         # Persist the final run record + publish artifacts to the store (a near no-op locally;
         # uploads for Supabase). Every step is best-effort — it must never break the run.
         report_dict = None
