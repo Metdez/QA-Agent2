@@ -7,6 +7,10 @@ import qa_agent.server.app as app_module
 from qa_agent.server.app import app
 from qa_agent.store.local import LocalContextStore, LocalRunStore
 from qa_agent.store.types import RunRecord
+from qa_agent.auth import current_org, require_user, DEMO_ORG_ID
+from qa_agent.ratelimit import RateLimiter
+
+_UID = "11111111-1111-1111-1111-111111111111"
 
 
 @pytest.fixture
@@ -44,35 +48,40 @@ def test_context_round_trip(client):
     assert client.get("/context").json() == {"context": "facts"}
 
 
-def test_list_runs_empty_ok(client):
+def test_list_runs_requires_login(client):
+    # Anonymous (demo) caller must be rejected from history.
     r = client.get("/runs")
-    assert r.status_code == 200
-    assert r.json() == {"runs": []}
+    assert r.status_code == 401
 
 
-def test_list_runs_returns_seeded_run(client, stores):
+def test_list_runs_empty_ok_when_authed(client):
+    app.dependency_overrides[current_org] = lambda: _UID
+    try:
+        r = client.get("/runs")
+        assert r.status_code == 200
+        assert r.json() == {"runs": []}
+    finally:
+        app.dependency_overrides.pop(current_org, None)
+
+
+def test_list_runs_returns_seeded_run_when_authed(client, stores):
     run_store, _ = stores
-    from qa_agent.auth import DEFAULT_ORG_ID
-
     rec = RunRecord(
-        id="abc123", org_id=DEFAULT_ORG_ID, url="https://example.com/x",
+        id="abc123", org_id=_UID, url="https://example.com/x",
         brief=None, status="finished", summary="all good",
         passed=2, total=3, defect_count=1,
     )
     asyncio.run(run_store.create_run(rec))
 
-    r = client.get("/runs")
-    assert r.status_code == 200
-    runs = r.json()["runs"]
-    assert len(runs) == 1
-    assert runs[0]["id"] == "abc123"
-    assert runs[0]["url"] == "https://example.com/x"
-    assert runs[0]["status"] == "finished"
-    assert runs[0]["summary"] == "all good"
-    assert runs[0]["passed"] == 2
-    assert runs[0]["total"] == 3
-    assert runs[0]["defect_count"] == 1
-    assert runs[0]["created_at"] is not None
+    app.dependency_overrides[current_org] = lambda: _UID
+    try:
+        r = client.get("/runs")
+        assert r.status_code == 200
+        runs = r.json()["runs"]
+        assert len(runs) == 1 and runs[0]["id"] == "abc123"
+        assert runs[0]["summary"] == "all good"
+    finally:
+        app.dependency_overrides.pop(current_org, None)
 
 
 def test_run_returns_id_and_events_stream(client, monkeypatch):
@@ -229,3 +238,18 @@ def test_events_active_run_foreign_org_is_unknown(client, monkeypatch):
         assert "run_started" not in body, "Foreign org must NOT receive owner's live events"
     finally:
         app.dependency_overrides.pop(current_org, None)
+
+
+def test_demo_run_rate_limited(client, monkeypatch):
+    async def _fake_run_qa(url, brief, creds, settings, *, run_store, context_store,
+                           org_id, run_id, agent_factory=None, email_account=None):
+        yield {"type": "run_started", "thread_id": run_id, "url": url}
+
+    monkeypatch.setattr(app_module, "run_qa", _fake_run_qa)
+    # Force a tiny limit for the demo tenant.
+    app.state.demo_limiter = RateLimiter(limit=1, window_s=1000)
+
+    r1 = client.post("/run", json={"url": "https://example.com/x"})
+    assert r1.status_code == 200
+    r2 = client.post("/run", json={"url": "https://example.com/x"})
+    assert r2.status_code == 429

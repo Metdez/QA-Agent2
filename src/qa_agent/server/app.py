@@ -14,7 +14,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
-from qa_agent.auth import current_org
+from qa_agent.auth import current_org, require_user, DEMO_ORG_ID
+from qa_agent.ratelimit import RateLimiter
 from qa_agent.steering import STEER_CHANNELS, build_decision
 from qa_agent.config import Settings, get_settings
 from qa_agent.dispatcher import LocalDispatcher
@@ -38,6 +39,9 @@ async def lifespan(app: FastAPI):
     app.state.context_store = ctx_store
     app.state.dispatcher = LocalDispatcher(max_concurrent=settings.max_concurrent_runs)
     app.state.store_kind = "supabase" if settings.use_supabase else "local"
+    app.state.demo_limiter = RateLimiter(
+        limit=settings.demo_run_limit, window_s=settings.demo_run_window_s
+    )
     n = await run_store.sweep_orphans(steel_api_key=settings.steel_api_key, steel_api_base=settings.steel_api_base)
     if n:
         _log.info("swept %d orphaned runs", n)
@@ -66,6 +70,15 @@ def get_run_store(request: Request):
 
 def get_context_store(request: Request):
     return request.app.state.context_store
+
+
+def _client_ip(request: Request) -> str:
+    """Best-effort client IP. Behind Railway's proxy the real IP is the first
+    X-Forwarded-For hop; fall back to the socket peer."""
+    xff = request.headers.get("x-forwarded-for")
+    if xff:
+        return xff.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
 
 
 @app.get("/health")
@@ -137,6 +150,10 @@ async def start_run(
     settings = Settings()
     # One id to rule them all: queue key == store key == artifact dir == the returned run_id.
     run_id = uuid.uuid4().hex
+    if org == DEMO_ORG_ID and not request.app.state.demo_limiter.allow(_client_ip(request)):
+        raise HTTPException(
+            status_code=429, detail="demo limit reached — sign up to run more"
+        )
     queue: asyncio.Queue = asyncio.Queue()
     _QUEUES[run_id] = (org, queue)
     creds = Credentials(req.username, req.password) if req.username and req.password else None
@@ -165,7 +182,7 @@ async def start_run(
 
 
 @app.get("/runs")
-async def list_runs(org: str = Depends(current_org), store=Depends(get_run_store)) -> dict:
+async def list_runs(org: str = Depends(require_user), store=Depends(get_run_store)) -> dict:
     runs = await store.list_runs(org)
     return {"runs": [
         {"id": r.id, "url": r.url, "status": r.status, "summary": r.summary,
