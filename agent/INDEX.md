@@ -30,6 +30,7 @@
 | [public-url-open](knowledge/public-url-open.md) | decision | public URL has no auth gate by explicit decision; seam exists |
 | [finally-publish-order](knowledge/finally-publish-order.md) | lesson | runner persists in `finally`; emits `run_finished` before events.jsonl |
 | [dispatch-handoff](knowledge/dispatch-handoff.md) | convention | hand a dispatched subagent the master-space paths it needs — it starts blank |
+| [hitl-steering](knowledge/hitl-steering.md) | decision | HITL steering via LangGraph interrupt_on; stream-loop invariant, TTL fail-safe, fail-closed gate |
 
 ## Design record (history) → docs/
 
