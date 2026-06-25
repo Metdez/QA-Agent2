@@ -47,7 +47,29 @@
   See [../../knowledge/ephemeral-fs.md](../../knowledge/ephemeral-fs.md).
 - **Hybrid's hidden hard part** — the agent does NOT produce Playwright `.spec.ts`
   today; it drives the browser via an ephemeral ref system (`s1-e0` refs). Generating a
-  robust, replayable script is the riskiest bet — de-risk with a spike before planning #3.
+  robust, replayable script is the riskiest bet — but see the Playwright official agents
+  below, which appear to solve exactly this.
+
+## Key external reference — Playwright official AI agents (for sub-project 3)
+
+A full **`playwright/` repo is cloned at the project root.** It ships Playwright's
+official agentic-testing trio — the likely blueprint/answer for Hybrid Execution:
+
+- `playwright/packages/playwright/src/agents/playwright-test-planner.agent.md` —
+  explores a web app, saves a test **plan** (→ our "Known Features" discovery).
+- `.../playwright-test-generator.agent.md` — writes a `.spec.ts` via `browser_snapshot`
+  + `generator_write_test`, using **stable generated locators** (→ "agent writes a
+  reusable script"; solves the ephemeral-ref problem our agent has today).
+- `.../playwright-test-healer.agent.md` — runs tests, debugs failures, regenerates
+  locators (→ "feature changed / script failing → re-heal", and the registry's
+  `failing` status path).
+- Matching prompts: `.../playwright-test-{plan,generate,coverage,heal}.prompt.md`.
+- Installable Claude-Code form (example): `playwright/examples/todomvc/.claude/agents/`.
+
+These run over the **Playwright MCP** (`playwright-test/browser_*`, `..._write_test`,
+`test_run`, `test_debug`). **Decision pending (DECISIONS D10):** adopt this trio vs
+build script-gen into our existing DeepAgents loop. Evaluate during the sub-project-3
+de-risk spike, before writing its spec.
 
 ## Env vars
 

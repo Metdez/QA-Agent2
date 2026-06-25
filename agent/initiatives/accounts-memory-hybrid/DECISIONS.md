@@ -49,3 +49,9 @@ The static file shouldn't embed keys; `GET /config` returns only the public
 
 ## D9 — Execution mode: TBD
 Subagent-driven (fresh agent per task) vs inline batch execution — pending Zack's pick.
+
+## D10 — Hybrid script-gen approach: TBD (lead identified) (2026-06-25)
+A `playwright/` clone at the project root ships Playwright's official plan/generate/heal
+agents (see CONTEXT.md). They emit stable locators via the Playwright MCP — directly
+solving the ephemeral-ref problem. **Lead, not yet decided:** adopt this trio vs extend
+our DeepAgents loop. Decide in the sub-project-3 de-risk spike before its spec.

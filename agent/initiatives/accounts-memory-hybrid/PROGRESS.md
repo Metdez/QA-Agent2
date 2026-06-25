@@ -47,3 +47,5 @@ Plan: [../../../docs/superpowers/plans/2026-06-25-user-accounts.md](../../../doc
 - **2026-06-25** — Accounts spec written + committed (`feature/user-accounts`).
 - **2026-06-25** — Accounts plan written (9 TDD tasks) + committed.
 - **2026-06-25** — Created this initiative context hub (4 files).
+- **2026-06-25** — Found `playwright/` clone at repo root with official plan/generate/heal
+  agents; recorded as the lead approach for sub-project 3 (CONTEXT.md, DECISIONS D10).
