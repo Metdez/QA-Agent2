@@ -25,6 +25,7 @@
 | [run-id-is-thread-id](knowledge/run-id-is-thread-id.md) | convention | one run_id == thread_id == queue key == store key == artifact dir |
 | [no-multi-worker](knowledge/no-multi-worker.md) | decision | workers=1; live state in in-process `_QUEUES` |
 | [supabase-events-replay](knowledge/supabase-events-replay.md) | gotcha | events.jsonl uploaded whole at finish; `append_event` no-op on Supabase |
+| [report-upload-race](knowledge/report-upload-race.md) | gotcha | report images missing = publish report.html BEFORE run_finished; fallback can't embed |
 | [ephemeral-fs](knowledge/ephemeral-fs.md) | gotcha | `.runs/` wiped on redeploy; records/artifacts survive via Supabase |
 | [playwright-noble-image](knowledge/playwright-noble-image.md) | gotcha | base image must be noble/py3.12; jammy's 3.10 breaks deepagents |
 | [login-deterministic](knowledge/login-deterministic.md) | decision | login is Python state machine; creds/OTP never sent to the LLM |
