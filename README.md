@@ -196,7 +196,7 @@ flowchart LR
     Memory --> Logs
 
     ClickTool["click(description)"]
-    Guard{Guardrails\nclassify_action()}
+    Guard{"Guardrails\nclassify_action()"}
     Allow["Execute action"]
     Block["Gate / BLOCKED"]
 
