@@ -3,10 +3,13 @@
 <head>
   <meta charset="utf-8" />
   <title>QA Tester Agent</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.8/dist/umd/supabase.min.js"
+          integrity="sha384-z2hqtpr/vSDZ8zSjLOiNgnR/mpU799AD93s6rvkNJLI6Hl0YlKXEhDtREzNT749S"
+          crossorigin="anonymous"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; }
     body { font: 14px system-ui, sans-serif; margin: 2rem auto; max-width: 960px; color: #111; }
-    h1 { font-size: 1.4rem; margin-bottom: 1.5rem; }
+    h1 { font-size: 1.4rem; margin: 0; }
     .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1.5rem; }
     .form-grid .full { grid-column: 1 / -1; }
     label { display: block; font-weight: 600; font-size: .8rem; text-transform: uppercase;
@@ -56,11 +59,115 @@
     .ev.run_finished b { color: #15803d; }
     .ev img { max-width: 340px; display: block; margin-top: .4rem; border-radius: 4px; border: 1px solid #e5e7eb; }
     #status-bar { font-size: .78rem; color: #6b7280; margin-top: .5rem; min-height: 1.2em; }
+
+    /* ── Header strip ── */
+    #site-header { display: flex; align-items: center; justify-content: space-between;
+                   margin-bottom: 1.5rem; gap: 1rem; }
+    #header-auth { display: flex; align-items: center; gap: .5rem; flex-shrink: 0; }
+    #header-auth button { padding: .35rem .85rem; border-radius: 5px; font: 600 .82rem system-ui;
+                          cursor: pointer; border: 1px solid #d1d5db; background: #fff; color: #374151; }
+    #header-auth button:hover { background: #f3f4f6; }
+    #header-auth button.primary { background: #2563eb; color: #fff; border-color: #2563eb; }
+    #header-auth button.primary:hover { background: #1d4ed8; }
+    #header-user { font-size: .8rem; color: #6b7280; }
+
+    /* ── Auth modal ── */
+    #auth-modal { display: none; position: fixed; inset: 0; z-index: 100;
+                  background: rgba(0,0,0,.45); align-items: center; justify-content: center; }
+    #auth-modal.open { display: flex; }
+    #auth-box { background: #fff; border-radius: 10px; padding: 2rem; width: 100%;
+                max-width: 400px; box-shadow: 0 8px 32px rgba(0,0,0,.18); position: relative; }
+    #auth-box h2 { font-size: 1.15rem; margin: 0 0 1.25rem; }
+    #auth-box input { margin-bottom: .6rem; }
+    #auth-error { display: none; }
+    #auth-success { display: none; }
+    #auth-box .auth-link { font-size: .8rem; color: #2563eb; cursor: pointer; background: none;
+                           border: none; padding: 0; text-decoration: underline; }
+    #auth-box .auth-links-row { display: flex; gap: 1rem; margin-top: .75rem; flex-wrap: wrap; }
+    #auth-submit { width: 100%; margin-top: .5rem; padding: .5rem; background: #2563eb; color: #fff;
+                   border: none; border-radius: 6px; font: 600 .9rem system-ui; cursor: pointer; }
+    #auth-submit:hover { background: #1d4ed8; }
+    #auth-submit:disabled { background: #93c5fd; cursor: not-allowed; }
+    #auth-close { position: absolute; top: .75rem; right: .9rem; background: none; border: none;
+                  font-size: 1.1rem; cursor: pointer; color: #6b7280; line-height: 1; }
+    #auth-close:hover { color: #111; }
+
+    /* ── Reset-password full-page state ── */
+    #reset-view { display: none; max-width: 400px; margin: 4rem auto; }
+    #reset-view h2 { font-size: 1.15rem; margin-bottom: 1rem; }
+    #reset-view input { margin-bottom: .6rem; }
+    #reset-error { display: none; }
+    #reset-success { display: none; }
+    #reset-submit { padding: .5rem 1.2rem; background: #2563eb; color: #fff; border: none;
+                    border-radius: 6px; font: 600 .9rem system-ui; cursor: pointer; margin-top: .25rem; }
+    #reset-submit:disabled { background: #93c5fd; cursor: not-allowed; }
+
+    /* ── Upsell banner ── */
+    #upsell-banner { display: none; margin-top: 1rem; padding: .85rem 1rem;
+                     background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px;
+                     font-size: .85rem; color: #1e3a5f; }
+    #upsell-banner .upsell-actions { display: flex; gap: .5rem; margin-top: .6rem; }
+    #upsell-banner button { padding: .35rem .85rem; border-radius: 5px; font: 600 .82rem system-ui;
+                            cursor: pointer; border: none; }
+    #upsell-login { background: #2563eb; color: #fff; }
+    #upsell-signup { background: #fff; color: #2563eb; border: 1px solid #2563eb !important; }
+
+    /* ── History panel ── */
+    #history-panel { display: none; margin-top: 1.5rem; border: 1px solid #e5e7eb;
+                     border-radius: 8px; overflow: hidden; }
+    #history-panel h3 { font-size: .85rem; font-weight: 700; text-transform: uppercase;
+                        letter-spacing: .06em; color: #6b7280; margin: 0;
+                        padding: .6rem .85rem; background: #f9fafb;
+                        border-bottom: 1px solid #e5e7eb; }
+    #history-list { padding: .25rem 0; max-height: 260px; overflow-y: auto; }
+    .history-item { display: flex; align-items: center; gap: .75rem; padding: .45rem .85rem;
+                    font-size: .82rem; border-bottom: 1px solid #f3f4f6; cursor: pointer; }
+    .history-item:last-child { border-bottom: none; }
+    .history-item:hover { background: #f9fafb; }
+    .history-item .hi-url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+                             white-space: nowrap; color: #111; }
+    .history-item .hi-status { font-size: .72rem; font-weight: 700; text-transform: uppercase;
+                                letter-spacing: .04em; padding: .1rem .35rem; border-radius: 3px; }
+    .hi-status.done { background: #dcfce7; color: #15803d; }
+    .hi-status.error { background: #fef2f2; color: #dc2626; }
+    .hi-status.running { background: #eff6ff; color: #1d4ed8; }
+    .history-item .hi-time { font-size: .75rem; color: #9ca3af; white-space: nowrap; }
+    #history-empty { padding: .75rem .85rem; font-size: .82rem; color: #9ca3af; }
   </style>
 </head>
 <body>
+
+  <!-- ── Reset-password full-page state (shown when URL fragment has type=recovery) ── -->
+  <div id="reset-view">
+    <h2>Set a new password</h2>
+    <div id="reset-error" class="ev error"><b>error</b> <span id="reset-error-msg"></span></div>
+    <div id="reset-success" class="ev run_finished"><b>done</b> Password updated — redirecting to login…</div>
+    <label>New password <span class="hint">(min 8 characters)</span></label>
+    <input id="reset-pw" type="password" placeholder="New password" autocomplete="new-password" />
+    <label>Confirm new password</label>
+    <input id="reset-pw2" type="password" placeholder="Confirm new password" autocomplete="new-password" />
+    <button id="reset-submit" type="button">Update password</button>
+  </div>
+
+  <!-- ── Main SPA view ── -->
   <div id="main-view">
-  <h1>QA Tester Agent</h1>
+
+    <!-- Header strip: h1 left, auth controls right -->
+    <div id="site-header">
+      <h1>QA Tester Agent</h1>
+      <div id="header-auth">
+        <!-- populated by renderHeader() -->
+      </div>
+    </div>
+
+    <!-- Upsell banner: shown once after a demo run finishes, hidden when authed -->
+    <div id="upsell-banner">
+      Run saved for this session only. Log in or sign up to persist runs, build memory, and see history.
+      <div class="upsell-actions">
+        <button id="upsell-login" type="button">Log in</button>
+        <button id="upsell-signup" type="button">Sign up</button>
+      </div>
+    </div>
 
   <div class="form-grid">
     <div class="full">
@@ -144,6 +251,15 @@
   </div>
 
   <div id="log"></div>
+
+  <!-- History panel: visible only when authed -->
+  <div id="history-panel">
+    <h3>Recent runs</h3>
+    <div id="history-list">
+      <div id="history-empty">No runs yet.</div>
+    </div>
+  </div>
+
   </div><!-- /main-view -->
 
   <div id="report-view">
@@ -158,12 +274,309 @@
     <iframe id="report-frame" title="QA report"></iframe>
   </div>
 
+  <!-- ── Auth modal ── -->
+  <div id="auth-modal" role="dialog" aria-modal="true" aria-label="Account">
+    <div id="auth-box">
+      <button id="auth-close" type="button" aria-label="Close">&times;</button>
+      <h2 id="auth-title">Log in</h2>
+      <div id="auth-error" class="ev error"><b>error</b> <span id="auth-error-msg"></span></div>
+      <div id="auth-success" class="ev run_finished"><b></b> <span id="auth-success-msg"></span></div>
+
+      <!-- login subview -->
+      <div id="subview-login">
+        <label>Email</label>
+        <input id="auth-email" type="email" placeholder="you@example.com" autocomplete="email" />
+        <label>Password</label>
+        <input id="auth-pw" type="password" placeholder="••••••••" autocomplete="current-password" />
+        <button id="auth-submit" type="button">Log in</button>
+        <div class="auth-links-row">
+          <button class="auth-link" type="button" id="link-to-signup">Create account</button>
+          <button class="auth-link" type="button" id="link-to-forgot">Forgot password?</button>
+        </div>
+      </div>
+
+      <!-- signup subview -->
+      <div id="subview-signup" style="display:none">
+        <label>Email</label>
+        <input id="signup-email" type="email" placeholder="you@example.com" autocomplete="email" />
+        <label>Password <span class="hint">(min 8 characters)</span></label>
+        <input id="signup-pw" type="password" placeholder="••••••••" autocomplete="new-password" />
+        <button id="signup-submit" type="button">Sign up</button>
+        <div class="auth-links-row">
+          <button class="auth-link" type="button" id="link-to-login">Already have an account?</button>
+        </div>
+      </div>
+
+      <!-- forgot subview -->
+      <div id="subview-forgot" style="display:none">
+        <label>Email</label>
+        <input id="forgot-email" type="email" placeholder="you@example.com" autocomplete="email" />
+        <button id="forgot-submit" type="button" style="width:100%;margin-top:.5rem;padding:.5rem;background:#2563eb;color:#fff;border:none;border-radius:6px;font:600 .9rem system-ui;cursor:pointer">Send reset email</button>
+        <div class="auth-links-row">
+          <button class="auth-link" type="button" id="link-forgot-to-login">Back to log in</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script>
-    const logEl = document.getElementById('log');
+    // ── supabase client (initialized after /config fetch) ──
+    let supabase = null;
+    // ponytail: authState drives header + upsell; only two values ever needed
+    let authState = 'demo';  // 'demo' | 'authed'
+    let upsellShown = false;
+
+    async function initSupabase() {
+      try {
+        const r = await fetch('/config');
+        if (!r.ok) return;
+        const { supabase_url, supabase_anon_key } = await r.json();
+        if (!supabase_url || !supabase_anon_key) return;
+        supabase = window.supabase.createClient(supabase_url, supabase_anon_key);
+        supabase.auth.onAuthStateChange((event, session) => {
+          authState = session ? 'authed' : 'demo';
+          renderHeader(session);
+          if (session) {
+            document.getElementById('upsell-banner').style.display = 'none';
+            loadHistory();
+          } else {
+            document.getElementById('history-panel').style.display = 'none';
+          }
+          if (event === 'SIGNED_OUT') {
+            document.getElementById('history-list').innerHTML =
+              '<div id="history-empty">No runs yet.</div>';
+          }
+        });
+        // onAuthStateChange fires synchronously from localStorage on load
+        handleResetFragment();
+      } catch (e) { /* /config missing or network error; run as demo-only */ }
+    }
+
+    // Returns auth headers; never caches the token (getSession auto-refreshes)
+    async function authHeaders() {
+      if (!supabase) return {};
+      const { data } = await supabase.auth.getSession();
+      return data.session ? { Authorization: 'Bearer ' + data.session.access_token } : {};
+    }
+
+    // ── Header ──
+    function renderHeader(session) {
+      const el = document.getElementById('header-auth');
+      if (session) {
+        el.innerHTML =
+          '<span id="header-user">' + esc(session.user.email) + '</span>' +
+          '<button id="signout-btn" type="button">Sign out</button>';
+        document.getElementById('signout-btn').onclick = () => supabase.auth.signOut();
+      } else {
+        el.innerHTML =
+          '<button type="button" id="hdr-login">Log in</button>' +
+          '<button type="button" id="hdr-signup" class="primary">Sign up</button>';
+        document.getElementById('hdr-login').onclick  = () => showModal('login');
+        document.getElementById('hdr-signup').onclick = () => showModal('signup');
+      }
+    }
+
+    // ── Auth modal ──
+    const authModal = document.getElementById('auth-modal');
+
+    function showModal(subview) {
+      // reset state
+      document.getElementById('auth-error').style.display = 'none';
+      document.getElementById('auth-success').style.display = 'none';
+      document.getElementById('auth-email').value = '';
+      document.getElementById('auth-pw').value = '';
+      document.getElementById('signup-email').value = '';
+      document.getElementById('signup-pw').value = '';
+      document.getElementById('forgot-email').value = '';
+      document.getElementById('auth-submit').disabled = false;
+      document.getElementById('signup-submit').disabled = false;
+      setSubview(subview);
+      authModal.classList.add('open');
+      // focus first input
+      setTimeout(() => {
+        const f = authModal.querySelector('input:not([style*="display:none"])');
+        if (f) f.focus();
+      }, 50);
+    }
+
+    function closeModal() {
+      authModal.classList.remove('open');
+    }
+
+    function setSubview(name) {
+      const titles = { login: 'Log in', signup: 'Create account', forgot: 'Reset password' };
+      document.getElementById('auth-title').textContent = titles[name] || 'Log in';
+      ['login', 'signup', 'forgot'].forEach(v => {
+        document.getElementById('subview-' + v).style.display = v === name ? '' : 'none';
+      });
+      document.getElementById('auth-error').style.display = 'none';
+      document.getElementById('auth-success').style.display = 'none';
+    }
+
+    function showAuthError(msg) {
+      const el = document.getElementById('auth-error');
+      document.getElementById('auth-error-msg').textContent = msg;
+      el.style.display = '';
+      document.getElementById('auth-success').style.display = 'none';
+    }
+
+    function showAuthSuccess(msg) {
+      const el = document.getElementById('auth-success');
+      document.getElementById('auth-success-msg').textContent = msg;
+      el.style.display = '';
+      document.getElementById('auth-error').style.display = 'none';
+    }
+
+    // modal cross-links
+    document.getElementById('link-to-signup').onclick = () => setSubview('signup');
+    document.getElementById('link-to-login').onclick  = () => setSubview('login');
+    document.getElementById('link-to-forgot').onclick = () => setSubview('forgot');
+    document.getElementById('link-forgot-to-login').onclick = () => setSubview('login');
+
+    // close on backdrop click
+    authModal.addEventListener('click', e => { if (e.target === authModal) closeModal(); });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && authModal.classList.contains('open') &&
+          !document.getElementById('auth-submit').disabled) closeModal();
+    });
+    document.getElementById('auth-close').onclick = closeModal;
+
+    // ── Log in ──
+    document.getElementById('auth-submit').onclick = async () => {
+      const email = document.getElementById('auth-email').value.trim();
+      const pw    = document.getElementById('auth-pw').value;
+      if (!email || !pw) { showAuthError('Email and password are required.'); return; }
+      document.getElementById('auth-submit').disabled = true;
+      const { error } = await supabase.auth.signInWithPassword({ email, password: pw });
+      if (error) {
+        showAuthError(error.message);
+        document.getElementById('auth-submit').disabled = false;
+      } else {
+        closeModal(); // onAuthStateChange fires and re-renders header
+      }
+    };
+
+    // ── Sign up ──
+    document.getElementById('signup-submit').onclick = async () => {
+      const email = document.getElementById('signup-email').value.trim();
+      const pw    = document.getElementById('signup-pw').value;
+      if (!email || !pw) { showAuthError('Email and password are required.'); return; }
+      if (pw.length < 8) { showAuthError('Password must be at least 8 characters.'); return; }
+      document.getElementById('signup-submit').disabled = true;
+      const { error } = await supabase.auth.signUp({ email, password: pw });
+      if (error) {
+        showAuthError(error.message);
+        document.getElementById('signup-submit').disabled = false;
+      } else {
+        showAuthSuccess('Check your inbox to confirm your account.');
+        // no auto-login; user must confirm email first
+      }
+    };
+
+    // ── Forgot password ──
+    document.getElementById('forgot-submit').onclick = async () => {
+      const email = document.getElementById('forgot-email').value.trim();
+      if (!email) { showAuthError('Enter your email address.'); return; }
+      document.getElementById('forgot-submit').disabled = true;
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: window.location.origin + '/?reset=1',
+      });
+      document.getElementById('forgot-submit').disabled = false;
+      if (error) { showAuthError(error.message); }
+      else { showAuthSuccess('Email sent — check your inbox.'); }
+    };
+
+    // ── Reset-password full-page state ──
+    // Supabase puts the recovery token in the URL *fragment*, not the query string.
+    function handleResetFragment() {
+      const params = new URLSearchParams(window.location.hash.slice(1));
+      if (params.get('type') !== 'recovery') return;
+      // Hide main view; show reset form
+      document.getElementById('main-view').style.display = 'none';
+      document.getElementById('reset-view').style.display = '';
+    }
+
+    document.getElementById('reset-submit').onclick = async () => {
+      const pw  = document.getElementById('reset-pw').value;
+      const pw2 = document.getElementById('reset-pw2').value;
+      const errEl = document.getElementById('reset-error');
+      const sucEl = document.getElementById('reset-success');
+      errEl.style.display = 'none'; sucEl.style.display = 'none';
+
+      if (pw.length < 8) {
+        document.getElementById('reset-error-msg').textContent = 'Password must be at least 8 characters.';
+        errEl.style.display = ''; return;
+      }
+      if (pw !== pw2) {
+        document.getElementById('reset-error-msg').textContent = 'Passwords do not match.';
+        errEl.style.display = ''; return;
+      }
+      document.getElementById('reset-submit').disabled = true;
+      const { error } = await supabase.auth.updateUser({ password: pw });
+      if (error) {
+        document.getElementById('reset-error-msg').textContent = error.message;
+        errEl.style.display = '';
+        document.getElementById('reset-submit').disabled = false;
+      } else {
+        sucEl.style.display = '';
+        // clear the fragment so the token isn't reused
+        history.replaceState(null, '', window.location.pathname);
+        setTimeout(() => {
+          document.getElementById('reset-view').style.display = 'none';
+          document.getElementById('main-view').style.display = '';
+          showModal('login');
+        }, 2000);
+      }
+    };
+
+    // ── History panel ──
+    async function loadHistory() {
+      if (!supabase) return;
+      const { data: session } = await supabase.auth.getSession();
+      if (!session.session) return;
+      const hdrs = await authHeaders();
+      let runs;
+      try {
+        const r = await fetch('/runs', { headers: hdrs });
+        if (!r.ok) return;
+        runs = await r.json();
+      } catch (e) { return; }
+
+      const panel = document.getElementById('history-panel');
+      const list  = document.getElementById('history-list');
+      panel.style.display = '';
+      if (!runs || runs.length === 0) {
+        list.innerHTML = '<div id="history-empty">No runs yet.</div>';
+        return;
+      }
+      list.innerHTML = runs.map(run => {
+        const statusClass = run.status === 'done' ? 'done'
+                          : run.status === 'error' ? 'error' : 'running';
+        const ts = run.created_at
+          ? new Date(run.created_at).toLocaleString(undefined, { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' })
+          : '';
+        return '<div class="history-item" data-tid="' + esc(run.run_id || run.id) + '">' +
+          '<span class="hi-url">' + esc(run.url || run.run_id || '') + '</span>' +
+          '<span class="hi-status ' + statusClass + '">' + esc(run.status || '') + '</span>' +
+          '<span class="hi-time">' + esc(ts) + '</span>' +
+          '</div>';
+      }).join('');
+      list.querySelectorAll('.history-item').forEach(item => {
+        item.onclick = () => showReport(item.dataset.tid);
+      });
+    }
+
+    // ── Upsell banner ──
+    document.getElementById('upsell-login').onclick  = () => showModal('login');
+    document.getElementById('upsell-signup').onclick = () => showModal('signup');
+
+    // ── Existing SPA code (unchanged below) ──
+
+    const logEl    = document.getElementById('log');
     const statusBar = document.getElementById('status-bar');
-    const goBtn = document.getElementById('go');
-    const liveEl = document.getElementById('live');
-    const steelEl = document.getElementById('steelview');
+    const goBtn    = document.getElementById('go');
+    const liveEl   = document.getElementById('live');
+    const steelEl  = document.getElementById('steelview');
 
     // Start/stop the live MJPEG browser view. Clearing src closes the streaming connection.
     function startLive(id) { liveEl.src = '/live/' + id; liveEl.style.display = 'block'; }
@@ -174,11 +587,11 @@
 
     // In-app report view: show the self-contained report in an iframe (no new tab) alongside the
     // run logs, with a back button. The report HTML is embed=True so it renders fully in the frame.
-    const mainView = document.getElementById('main-view');
+    const mainView   = document.getElementById('main-view');
     const reportView = document.getElementById('report-view');
     const reportFrame = document.getElementById('report-frame');
     const reportLogs = document.getElementById('report-logs');
-    const reportDl = document.getElementById('report-dl');
+    const reportDl   = document.getElementById('report-dl');
 
     function showReport(tid) {
       reportLogs.innerHTML = logEl.innerHTML || '<div class="ev">(no log events captured)</div>';
@@ -195,8 +608,8 @@
     }
     document.getElementById('report-back').onclick = backFromReport;
 
-    const ctxEl = document.getElementById('master_context');
-    const ctxStatus = document.getElementById('context-status');
+    const ctxEl      = document.getElementById('master_context');
+    const ctxStatus  = document.getElementById('context-status');
     const saveCtxBtn = document.getElementById('save-context');
     const CTX_MAX = 16 * 1024;            // must match app.py MAX_CONTEXT_BYTES
     let savedContext = '';                // baseline for unsaved-change detection
@@ -217,7 +630,8 @@
 
     async function loadContext() {
       try {
-        const r = await fetch('/context');
+        const hdrs = await authHeaders();
+        const r = await fetch('/context', { headers: hdrs });
         const { context } = await r.json();
         ctxEl.value = context || '';
         savedContext = ctxEl.value;
@@ -231,9 +645,10 @@
       if (ctxBytes() > CTX_MAX) { renderCtxStatus(); return; }
       saveCtxBtn.disabled = true;
       try {
+        const hdrs = await authHeaders();
         const r = await fetch('/context', {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...hdrs },
           body: JSON.stringify({ context: ctxEl.value }),
         });
         if (!r.ok) throw new Error('save failed (' + r.status + ')');
@@ -294,8 +709,8 @@
       statusBar.textContent = 'Starting run…';
       goBtn.disabled = true;
 
-      const username = document.getElementById('username').value.trim() || null;
-      const password = document.getElementById('password').value || null;
+      const username      = document.getElementById('username').value.trim() || null;
+      const password      = document.getElementById('password').value || null;
       const email_address = document.getElementById('email_address').value.trim() || null;
       const email_password = document.getElementById('email_password').value || null;
 
@@ -327,9 +742,10 @@
 
       let run_id;
       try {
+        const hdrs = await authHeaders();
         const r = await fetch('/run', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...hdrs },
           body: JSON.stringify(body),
         });
         ({ run_id } = await r.json());
@@ -402,6 +818,13 @@
             links.innerHTML = '';
             links.appendChild(btn);
           }
+          // Show upsell once after demo run finishes; skip if already authed or shown
+          if (authState === 'demo' && !upsellShown) {
+            document.getElementById('upsell-banner').style.display = '';
+            upsellShown = true;
+          }
+          // Refresh history if authed (new run just finished)
+          if (authState === 'authed') loadHistory();
         }
         if (ev.type === 'error') {
           statusBar.textContent = 'Error: ' + (ev.message || 'unknown');
@@ -425,6 +848,12 @@
         statusBar.textContent = 'Connection lost.';
       };
     };
+
+    // ── Boot ──
+    // Render demo header immediately (no flash of empty); then init Supabase which may
+    // promote to authed via onAuthStateChange firing from localStorage.
+    renderHeader(null);
+    initSupabase();
   </script>
 </body>
 </html>
