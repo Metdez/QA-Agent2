@@ -53,6 +53,19 @@ compliance, then code quality) before each task is marked done. Continuous execu
 (no check-in between tasks). Mechanical tasks use a cheap model; integration/judgment
 tasks a standard model; final review the most capable.
 
+## D11 — Auth transport: cookie fallback for browser-native GETs (2026-06-25)
+**Gap found in T7 code review:** the spec assumed bearer-token-in-`Authorization`-header
+everywhere, but `/events` (EventSource), `/live` (`<img src>` MJPEG), and `/report`
+(iframe `src`) are loaded by browser primitives that cannot send headers. Result: an
+authed user's run registers under their uid but those GETs arrive tokenless → resolve to
+the demo org → IDOR guard returns "unknown run" / 404. Authed runs were unwatchable.
+**Fix (root cause, one place):** `current_org()` also reads the access token from a
+cookie when the header is absent. Frontend syncs the Supabase access token into a cookie
+(`SameSite=Lax`, `path=/`, `Secure` when https) on `onAuthStateChange` (incl. token
+refresh) and clears it on logout. Then fetch + EventSource + img + iframe all carry it.
+Not a new exposure class (token already lives in JS-readable localStorage). Also: `/steer`
+fetches must attach `authHeaders()` (they're real fetches, so the header works there).
+
 ## D10 — Hybrid script-gen approach: TBD (lead identified) (2026-06-25)
 A `playwright/` clone at the project root ships Playwright's official plan/generate/heal
 agents (see CONTEXT.md). They emit stable locators via the Playwright MCP — directly

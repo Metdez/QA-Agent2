@@ -5,10 +5,10 @@
 
 ## ▶ Resume here (next action)
 
-**Building Accounts via subagent-driven execution (D9).** Next: **T7** — frontend auth
-UI (front-end agent) + `/config` endpoint. T7's browser verification (Step 3) is
-human-gated: needs a real `.env` with `SUPABASE_URL`/`SUPABASE_ANON_KEY`/
-`SUPABASE_JWT_SECRET`. Working branch: `feature/user-accounts`.
+**Building Accounts via subagent-driven execution (D9).** Code for T1–T7 done. Next:
+**T9** (docs + master space), then a final whole-branch review. **T8 (ops) + T7 live
+browser E2E are human-gated** — need Zack to set Supabase keys + dashboard config.
+Working branch: `feature/user-accounts`. Suite: 205 passed, 2 pre-existing fails.
 
 **Known pre-existing failures (NOT this initiative):** `tests/test_report_html.py::
 test_renders_core_content` + `test_empty_report_renders_fallbacks` fail due to the
@@ -44,7 +44,9 @@ Plan: [../../../docs/superpowers/plans/2026-06-25-user-accounts.md](../../../doc
 - [x] T5 — pin PyJWT (`54d973d`)
 - [x] T6 — wire auth + rate limit into the API; gate `/runs`, 429 demo `/run`
       (`d41026b` + `a22d7f0` review fixes). Both reviews passed; XFF security finding fixed.
-- [ ] T7 — front-end auth UI (front-end agent) + `/config` endpoint
+- [x] T7 — `/config` endpoint (`90dd0d4`) + front-end auth UI (`17f1de5`); cookie-auth fix
+      for EventSource/img/iframe (`0b13b6b` backend + `606c7bb` frontend, see D11).
+      Code-reviewed; live browser E2E pending (human-gated).
 - [ ] T8 — Supabase dashboard + Railway env (ops, human-gated)
 - [ ] T9 — docs + master-space update
 
