@@ -37,6 +37,7 @@ class _InterruptThenFinishAgent:
         self.calls = 0
 
     async def astream(self, agent_input, config=None, stream_mode=None):
+        assert config is not None and "configurable" in config  # config threaded on every call
         self.calls += 1
         if self.calls == 1:
             hitl = {"action_requests": [{"name": "click",

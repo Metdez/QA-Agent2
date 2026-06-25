@@ -116,8 +116,9 @@ def _flatten_tool_content(content) -> tuple[str, str | None]:
 async def _await_decision(channel: "SteerChannel", ttl: float) -> tuple[dict, bool]:
     """Wait for a human decision on the channel, bounded by `ttl`. Returns
     (decision, timed_out). On timeout the fail-safe default rejects the gated action and
-    lets the run continue, so an abandoned pause can't pin the browser/Steel session/slot."""
-    channel.awaiting = True
+    lets the run continue, so an abandoned pause can't pin the browser/Steel session/slot.
+    The caller owns the `channel.awaiting` flag (it must be set before `awaiting_input` is
+    emitted, which is earlier than this call)."""
     try:
         decision = await asyncio.wait_for(channel.queue.get(), timeout=ttl)
         return decision, False
@@ -125,12 +126,10 @@ async def _await_decision(channel: "SteerChannel", ttl: float) -> tuple[dict, bo
         return ({"type": "reject",
                  "message": "No human response within the pause window; skipped for "
                             "safety. Continue the run."}, True)
-    finally:
-        channel.awaiting = False
 
 
 async def stream_events(
-    agent, agent_input: dict, thread_id: str,
+    agent, agent_input: "dict | Command", thread_id: str,
     *, steer_channel: "SteerChannel | None" = None, pause_ttl: float = 120.0,
     redactor: Callable[[str], str] | None = None,
 ) -> AsyncIterator[dict]:
@@ -152,11 +151,13 @@ async def stream_events(
     redact_text = redactor or (lambda s: s)
     while True:
         hitl = None
-        async for chunk in agent.astream(agent_input, config=config, stream_mode="updates"):
-            if "__interrupt__" in chunk:
-                hitl = chunk["__interrupt__"][0].value
-                break
+        astream_gen = agent.astream(agent_input, config=config, stream_mode="updates")
+        async for chunk in astream_gen:
+            # Process any node messages in this chunk first (LangGraph v1 emits __interrupt__
+            # as its own chunk, but stay correct if it ever co-packs node updates with it).
             for node, payload in chunk.items():
+                if node == "__interrupt__":
+                    continue
                 for msg in (payload or {}).get("messages", []):
                     name = getattr(msg, "name", None)
                     content = getattr(msg, "content", "") or ""
@@ -167,20 +168,32 @@ async def stream_events(
                     elif content and isinstance(content, str):
                         log.info("model: %s", _snippet(content))
                         yield {"type": "message", "content": content}
+            if "__interrupt__" in chunk:
+                hitl = chunk["__interrupt__"][0].value
+                await astream_gen.aclose()  # close the halted stream before resuming a new one
+                break
         if hitl is None:
             return  # graph completed normally
         action = hitl["action_requests"][0]
         allowed = hitl["review_configs"][0]["allowed_decisions"]
+        # Mark awaiting BEFORE emitting awaiting_input so a fast POST /steer (which 409s when
+        # not awaiting) never races the flag. Reset it once a decision is resolved.
+        if steer_channel is not None:
+            steer_channel.awaiting = True
         yield {
             "type": "awaiting_input",
             "action": {"name": action["name"],
                        "description": redact_text(action.get("args", {}).get("description", ""))},
             "allowed_decisions": list(allowed),
         }
-        if steer_channel is None:
-            decision, timed_out = {"type": "approve"}, False  # no channel: don't hang
-        else:
-            decision, timed_out = await _await_decision(steer_channel, pause_ttl)
+        try:
+            if steer_channel is None:
+                decision, timed_out = {"type": "approve"}, False  # no channel: don't hang
+            else:
+                decision, timed_out = await _await_decision(steer_channel, pause_ttl)
+        finally:
+            if steer_channel is not None:
+                steer_channel.awaiting = False
         if timed_out:
             yield {"type": "steer_timeout", "default_decision": decision["type"]}
         else:
