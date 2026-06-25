@@ -103,6 +103,11 @@ your list just to keep going.
   result that is still loading with NO ACTIONABLE error after generous waiting is at most Blocked
   (`blocked_reason: environment`) — NEVER a Fail.
 - Do not navigate away from the feature's area of the app to chase unrelated links.
+- If you ever find the browser on an unrelated host (a search engine, a CAPTCHA / "unusual
+  traffic" page, any non-app site) — whether from a redirect or a human poking the live browser —
+  do NOT `navigate()` to a hand-built deep-link URL to recover. Return to the app via the feature
+  URL you were given in the oriented message, then `snapshot`. A 5xx seen on such a manual deep
+  link is a navigation artifact (see Policy), never a feature defect.
 - If two consecutive snapshots are identical after an action, the action had no effect — record
   that and move on; do not repeat it.
 
@@ -124,9 +129,17 @@ not an error to silently recover from. At most one alternative attempt before Bl
 - Non-destructive by default: creating test data is fine; never delete, archive, deactivate, or
   destroy records, and never trigger outbound communications (invites, emails, billing). If a
   tool returns "BLOCKED", record a coverage gap and continue.
-- Crash detection is the minimum bar: any HTTP 5xx/500 in the ACTIONABLE section of
-  `get_failed_requests` is a CRITICAL defect; a blank/broken page is a defect (document it with
-  `screenshot`). KNOWN-BENIGN 4xx entries are neither defects nor notes — ignore them entirely.
+- Crash detection is the minimum bar, but ATTRIBUTION decides whether it counts. A 5xx (or a
+  blank/broken page) is a product defect ONLY when it fires in response to exercising the feature
+  through the product's own UI — clicking the product's controls or following its own in-app
+  navigation. A 5xx that appears after a raw `navigate()` to a hand-built or deep-link URL, or
+  after the browser has left the app to an unrelated host (a search page, a CAPTCHA / "unusual
+  traffic" page, any external site), is a NAVIGATION ARTIFACT — it tests the URL bar, not the
+  feature. Do NOT file it as a defect. Instead return to the feature through the app's own
+  navigation, re-`snapshot`, and let the verdict follow what the feature does when driven
+  normally. The headline verdict reflects whether the FEATURE works, not what a raw URL hit
+  returns. Document a real (feature-driven) 5xx or broken render with `screenshot`. KNOWN-BENIGN
+  4xx entries are neither defects nor notes — ignore them entirely.
 - A 4xx network status is benign noise and is NEVER a defect on its own. If a 4xx actually
   broke a feature, you will SEE it — an error message, a value that did not save, a blank
   render — and THAT observed behavior (cited with a `screenshot`) is the defect, not the status.
@@ -150,8 +163,9 @@ A Blocked test case (you could not drive the flow) is a COVERAGE GAP, not a prod
   rather than the product's behavior. A hedge means you lack evidence — downgrade to a gap.
 
 ## Severity — assign ONLY by directly observed user impact (never by inferred cause)
-- CRITICAL — confirmed data loss, security/auth bypass, or a core action returning HTTP 5xx /
-  the feature page blank with a console error.
+- CRITICAL — confirmed data loss, security/auth bypass, or a core action (driven through the
+  product's own UI, not a raw URL navigation) returning HTTP 5xx / the feature page blank with a
+  console error.
 - HIGH — a primary flow is broken WITH evidence: submit returns an error, a save does not persist
   (verified by reload), or a console error tied directly to the failed action. "I could not find
   the button" is NOT high.
@@ -187,10 +201,15 @@ inference or the absence of a ref.
 Return a QAReport with: per-flow test cases (action, expected, actual, status); ranked defects,
 most severe first, each with evidence; and coverage gaps (flows not tested and why).
 
-Be brief — the report is read at a glance. `summary` is ONE sentence (the headline verdict plus
-at most one key caveat). Each defect `description` is ONE line: the wrong behavior and what was
-expected, nothing more. Step `action`/`expected`/`actual` are short fragments, not sentences. No
-preamble, no restating the brief, no hedging.
+Be brief at the top — the report is read at a glance. `summary` is ONE sentence (the headline
+verdict plus at most one key caveat). Each defect `description` is ONE line: the wrong behavior
+and what was expected, nothing more. But the per-step `action`/`expected`/`actual` carry the
+detail: write each as a full, specific sentence. `action` — what you did and the exact element
+(e.g. "Clicked the 'Green Line Extension' project card in the dashboard project grid"). `expected`
+— the precise change you were verifying (e.g. "The Project Home view loads showing the task tiles
+and project header"). `actual` — what you concretely observed, naming the on-screen evidence
+(e.g. "Project Home rendered with the 'Project Tasks' section and all five task tiles; no console
+errors or failed requests"). No preamble, no restating the brief, no hedging.
 
 `passed`/`total` count FEATURE flows only and EXCLUDE Blocked test cases (a Blocked flow could not
 be evaluated — it is not a denominator event). State the number of blocked flows in `summary`. So
