@@ -1,6 +1,18 @@
+import time
 from uuid import UUID
 
-from qa_agent.auth import DEFAULT_ORG_ID, current_org
+import jwt
+import pytest
+
+from qa_agent.auth import DEFAULT_ORG_ID, current_org, verify_supabase_token
+
+_SECRET = "test-secret"
+
+
+def _token(**over) -> str:
+    claims = {"sub": "user-123", "aud": "authenticated", "exp": int(time.time()) + 3600}
+    claims.update(over)
+    return jwt.encode(claims, _SECRET, algorithm="HS256")
 
 
 async def test_default_org_is_a_real_uuid():
@@ -9,3 +21,23 @@ async def test_default_org_is_a_real_uuid():
 
 async def test_current_org_returns_default():
     assert await current_org() == DEFAULT_ORG_ID
+
+
+def test_verify_returns_sub_for_valid_token():
+    assert verify_supabase_token(_token(), _SECRET) == "user-123"
+
+
+def test_verify_rejects_bad_signature():
+    assert verify_supabase_token(_token(), "wrong-secret") is None
+
+
+def test_verify_rejects_expired():
+    assert verify_supabase_token(_token(exp=int(time.time()) - 10), _SECRET) is None
+
+
+def test_verify_none_when_no_secret():
+    assert verify_supabase_token(_token(), "") is None
+
+
+def test_verify_none_on_garbage():
+    assert verify_supabase_token("not.a.jwt", _SECRET) is None
