@@ -62,12 +62,31 @@ async def test_run_qa_streams_and_closes(tmp_path, monkeypatch):
     assert recorded[-1]["type"] == "run_finished"
 
 
+def test_build_input_trusts_page_truth_over_login_status():
+    # Regression: the deterministic pre-login raced the app's redirect (or the session was
+    # already valid, so no form ever mounted) and reported failure — but the live page is an
+    # authenticated app view. The agent must be told it is authenticated, NOT marked blocked.
+    # Before the fix, build_input derived auth from the status string ("login complete"), so a
+    # false-negative status blocked an authenticated run (the Enlaye CAGHT/chat incident).
+    text = build_input(
+        feature_url="https://www.enlaye.dev/ORG/projects",
+        brief="Test Project Chat",
+        login_status="login step errored before testing (TimeoutError); auth state unknown",
+        current_url="https://www.enlaye.dev/ORG/projects",
+        authed=True,
+    )["messages"]
+    assert "already authenticated" in text.lower()
+    assert "not authenticated" not in text.lower()
+    assert "blocked" not in text.lower()
+
+
 def test_build_input_authenticated_branch():
     text = build_input(
         feature_url="https://us.enlaye.app/ORG/automations",
         brief="Create an automation",
         login_status="login complete; now at https://us.enlaye.app/ORG/projects",
         current_url="https://us.enlaye.app/ORG/projects",
+        authed=True,
     )["messages"]
     assert "already authenticated" in text.lower()
     assert "do not" in text.lower() and "log in" in text.lower()
@@ -83,6 +102,7 @@ def test_build_input_blocked_branch():
         brief=None,
         login_status="login/2FA coverage gap (Blocked): no email account for the 2FA step",
         current_url="https://accounts.enlaye.app/sign-in",
+        authed=False,
     )["messages"]
     assert "not authenticated" in text.lower()
     assert "blocked" in text.lower()
@@ -178,6 +198,7 @@ def test_build_input_renders_product_context_when_present():
         brief="Create an automation",
         login_status="login complete; now at https://us.enlaye.app/ORG/projects",
         current_url="https://us.enlaye.app/ORG/projects",
+        authed=True,
         master_context="Enlaye is a construction risk platform. Users are controllers.",
     )["messages"]
     assert "PRODUCT CONTEXT" in text
@@ -193,6 +214,7 @@ def test_build_input_omits_product_context_when_empty():
         brief="Create an automation",
         login_status="login complete; now at https://us.enlaye.app/ORG/projects",
         current_url="https://us.enlaye.app/ORG/projects",
+        authed=True,
         master_context="",
     )["messages"]
     assert "PRODUCT CONTEXT" not in text
@@ -202,7 +224,7 @@ def test_build_input_omits_product_context_when_whitespace_only():
     text = build_input(
         feature_url="https://x/y", brief=None,
         login_status="login complete; now at https://x/y", current_url="https://x/y",
-        master_context="   \n  ",
+        authed=True, master_context="   \n  ",
     )["messages"]
     assert "PRODUCT CONTEXT" not in text
 

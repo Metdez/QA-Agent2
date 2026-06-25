@@ -7,6 +7,7 @@ from typing import Any, AsyncIterator, Callable
 from qa_agent.agent import build_agent
 from qa_agent.auth import DEFAULT_ORG_ID
 from qa_agent.browser.auth_flow import complete_login
+from qa_agent.browser.login import on_login_page
 from qa_agent.browser.session import BrowserSession
 from qa_agent.browser.tools import split_failed_requests
 from qa_agent.config import Settings
@@ -134,12 +135,14 @@ def build_input(
     brief: str | None,
     login_status: str | None,
     current_url: str | None,
+    authed: bool,
     master_context: str | None = None,
 ) -> dict[str, Any]:
     """Compose the first agent message as oriented FACTS: auth state, live location, the
-    feature target, mission, scope, and the mandatory first step. Branches on whether the
-    deterministic pre-login succeeded."""
-    authed = bool(login_status) and "login complete" in login_status.lower()
+    feature target, mission, scope, and the mandatory first step. Branches on `authed`, which
+    the caller derives from the LIVE page (whether the browser is sitting on a sign-in screen),
+    NOT from the login routine's self-report — a slow redirect or an already-valid session can
+    make the deterministic login mislabel an authenticated session as failed."""
     if login_status is None:
         auth = (
             "AUTH STATE: No credentials were supplied. The browser has been navigated to the "
@@ -274,18 +277,27 @@ async def run_qa(
         login_status: str | None = None
         if creds:
             login_status = await _login(session, url, settings)
-        authed = bool(login_status) and "login complete" in login_status.lower()
+        # Ground truth beats the login routine's self-report. The deterministic login can race
+        # the app's redirect, raise mid-redirect, or time out when the session is already valid
+        # (no form ever mounts) — each of which used to mislabel an authenticated session as
+        # "not authenticated" and block the whole run. Decide auth from the LIVE page: if we
+        # have creds and the browser is not sitting on a sign-in/2FA screen, we are in.
+        authed = bool(creds) and not await on_login_page(session.page)
         if not authed:
             # Always put the browser at the feature URL when not authenticated:
             # - no creds: browser is still at about:blank (never navigated)
             # - creds but 2FA/error blocked: browser may be stuck on the auth challenge page
             # Either way the agent should start at the right place, not navigate itself.
             await _reset_to_feature_url(session, url)
+            # Re-check at the feature URL: a still-valid session may render the feature directly
+            # even though the login step reported failure (the false-negative we are fixing).
+            authed = bool(creds) and not await on_login_page(session.page)
         # Read the persisted master context once, eagerly — pins this run's context at start so
         # a Save mid-run cannot mutate an in-flight run. The saved context is the single source of truth.
         master_context = await context_store.load_context(org_id)
         agent = agent_factory(session, settings)
-        first = build_input(url, brief, login_status, session.page.url, master_context=master_context)
+        first = build_input(url, brief, login_status, session.page.url, authed,
+                            master_context=master_context)
         async for ev in stream_events(agent, first, thread_id):
             if ev.get("type") == "message":
                 last_message = ev.get("content")
