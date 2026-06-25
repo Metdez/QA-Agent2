@@ -30,8 +30,8 @@ from qa_agent.recording import RECORDING_NAME, RrwebRecorder
 from qa_agent.report.html import render_html
 from qa_agent.report.schema import QAReport
 from qa_agent.net_guard import assert_public_url
-from qa_agent.secrets import Credentials
-from qa_agent.steering import SteerChannel
+from qa_agent.secrets import Credentials, redact
+from qa_agent.steering import STEER_CHANNELS, SteerChannel
 
 log = get_logger(__name__)
 
@@ -346,6 +346,7 @@ async def run_qa(
         # Expose the live page to the /live MJPEG endpoint. Store the owning org alongside the
         # session so /live authorizes against the SAME registry it reads frames from (no fail-open).
         LIVE_SESSIONS[thread_id] = (org_id, session)
+        STEER_CHANNELS[thread_id] = SteerChannel(org_id)
         login_status: str | None = None
         if creds:
             login_status = await _login(session, url, settings)
@@ -375,7 +376,13 @@ async def run_qa(
         agent = agent_factory(session, settings)
         first = build_input(url, brief, login_status, session.page.url, authed,
                             master_context=master_context)
-        async for ev in stream_events(agent, first, thread_id):
+        _redactor = (lambda s: redact(s, creds, email_account.password if email_account else None))
+        async for ev in stream_events(
+            agent, first, thread_id,
+            steer_channel=STEER_CHANNELS[thread_id],
+            pause_ttl=settings.steer_pause_ttl,
+            redactor=_redactor,
+        ):
             if ev.get("type") == "message":
                 last_message = ev.get("content")
             yield _emit(ev)
@@ -387,6 +394,7 @@ async def run_qa(
         # Stop recording before the page closes (frames are screenshots of the live page).
         captured = await recorder.stop() if recorder is not None else 0
         LIVE_SESSIONS.pop(thread_id, None)  # stop the live stream before the page closes
+        STEER_CHANNELS.pop(thread_id, None)
         await session.stop()
         # Noise audit: the agent's verdict hides benign 4xx network chatter (missing resources,
         # prefetch 404s, auth chatter). Record the suppressed raw items at DEBUG and the count as

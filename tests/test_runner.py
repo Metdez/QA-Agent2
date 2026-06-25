@@ -320,7 +320,7 @@ async def test_run_qa_persists_run_and_events_to_store(tmp_path):
     ctx_store = LocalContextStore(tmp_path / "ctx")
     settings = Settings(artifacts_dir=tmp_path, headless=True)
 
-    async def fake_stream(agent, agent_input, thread_id):
+    async def fake_stream(agent, agent_input, thread_id, **kwargs):
         yield {"type": "message", "content": "hello"}
 
     class _Sess:
@@ -350,6 +350,29 @@ async def test_run_qa_persists_run_and_events_to_store(tmp_path):
     assert rec is not None and rec.status in ("finished", "error")
 
 
+@pytest.mark.browser
+async def test_run_qa_registers_and_cleans_up_channel(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENROUTER", "k")
+    monkeypatch.setattr("qa_agent.runner.assert_public_url", lambda url: None)
+    from qa_agent.steering import STEER_CHANNELS
+    settings = Settings(headless=True, artifacts_dir=tmp_path, record_video=False)
+    seen = {}
+
+    class _StubAgent:
+        async def astream(self, _input, config=None, stream_mode=None):
+            seen["registered"] = list(STEER_CHANNELS.keys())
+            yield {"tools": {"messages": [type("M", (), {"name": "navigate", "content": "navigated (http 200)"})()]}}
+
+    rid = "runA"
+    async for _ in run_qa(
+        url="https://example.com/x", brief=None, creds=None, settings=settings,
+        agent_factory=lambda session, s: _StubAgent(), run_id=rid,
+    ):
+        pass
+    assert rid in seen["registered"]          # channel existed during the run
+    assert rid not in STEER_CHANNELS          # cleaned up in finally
+
+
 async def test_published_events_jsonl_includes_run_finished(tmp_path):
     """The events.jsonl uploaded to the store must contain the terminal run_finished event.
     The Supabase store serves that uploaded snapshot (not the live file), so if run_finished is
@@ -372,7 +395,7 @@ async def test_published_events_jsonl_includes_run_finished(tmp_path):
     ctx_store = LocalContextStore(tmp_path / "ctx")
     settings = Settings(artifacts_dir=tmp_path, headless=True)
 
-    async def fake_stream(agent, agent_input, thread_id):
+    async def fake_stream(agent, agent_input, thread_id, **kwargs):
         yield {"type": "message", "content": "hello"}
 
     class _Sess:
