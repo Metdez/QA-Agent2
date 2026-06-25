@@ -138,6 +138,11 @@
     </div>
   </div>
 
+  <div id="steer-box" style="display:none;margin-top:8px;">
+    <textarea id="steer-input" rows="2" placeholder="Steer the agent at any time (applied at its next step)…" style="width:100%;"></textarea>
+    <button id="steer-send">Send steer</button>
+  </div>
+
   <div id="log"></div>
   </div><!-- /main-view -->
 
@@ -343,6 +348,18 @@
       document.getElementById('steer-reject').onclick  = () => sendSteer('reject');
       document.getElementById('steer-respond').onclick = () => sendSteer('respond');
 
+      document.getElementById('steer-send').onclick = async () => {
+        const ta = document.getElementById('steer-input');
+        const text = ta.value.trim();
+        if (!text) return;
+        await fetch('/steer/' + run_id + '/message', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text }),
+        });
+        ta.value = '';
+      };
+
       const es = new EventSource('/events/' + run_id);
       es.onmessage = (e) => {
         const ev = JSON.parse(e.data);
@@ -350,7 +367,14 @@
         if (ev.type === 'live_view' && ev.url) {
           showSteel(ev.url);  // Steel run: switch to the smooth WebRTC viewer
         }
+        if (ev.type === 'run_started') {
+          document.getElementById('steer-box').style.display = 'block';
+        }
+        if (ev.type === 'steer_message') {
+          add({ type: 'steer_message', message: 'You → agent: ' + ev.text });
+        }
         if (ev.type === 'run_finished') {
+          document.getElementById('steer-box').style.display = 'none';
           es.close();
           stopLive();
           hideSteel();
