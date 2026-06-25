@@ -156,6 +156,12 @@ class LocalRunStore:
             raise ValueError(f"invalid artifact name: {name!r}")
         return artifact_path.read_bytes() if artifact_path.exists() else None
 
+    # ponytail: stubs — real impl in Task 3
+    async def upsert_features(self, org_id: str, host: str, run_id: str,
+                              test_cases: list[dict]) -> None: ...
+    async def list_domains(self, org_id: str) -> list: return []  # type: ignore[return-value]
+    async def list_features(self, org_id: str, host: str) -> list: return []  # type: ignore[return-value]
+
 
 class LocalContextStore:
     """Per-org master context as `root/<org_id>.md`, atomic write, 16 KB cap."""

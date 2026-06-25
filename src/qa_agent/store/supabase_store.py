@@ -187,6 +187,12 @@ class SupabaseRunStore:
             log.debug("artifact_bytes: could not download %s: %s", key, exc)
             return None
 
+    # ponytail: stubs — real impl in Task 3
+    async def upsert_features(self, org_id: str, host: str, run_id: str,
+                              test_cases: list[dict]) -> None: ...
+    async def list_domains(self, org_id: str) -> list: return []  # type: ignore[return-value]
+    async def list_features(self, org_id: str, host: str) -> list: return []  # type: ignore[return-value]
+
 
 class SupabaseContextStore:
     def __init__(self, settings: Settings) -> None:

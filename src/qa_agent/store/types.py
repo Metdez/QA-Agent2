@@ -17,3 +17,25 @@ class RunRecord:
     created_at: datetime | None = None
     finished_at: datetime | None = None
     steel_session_id: str | None = None
+
+
+@dataclass
+class FeatureRecord:
+    org_id: str
+    host: str
+    name: str
+    status: str                       # 'passing' | 'failing' | 'blocked'
+    description: str | None = None
+    first_tested_at: datetime | None = None
+    last_run_at: datetime | None = None
+    last_run_id: str | None = None
+    run_count: int = 0
+
+
+@dataclass
+class DomainSummary:
+    host: str
+    first_seen: datetime | None
+    last_run: datetime | None
+    run_count: int
+    feature_count: int
