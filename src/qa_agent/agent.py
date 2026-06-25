@@ -3,6 +3,7 @@ from langchain.agents.middleware import InterruptOnConfig
 from langgraph.checkpoint.memory import InMemorySaver
 
 from qa_agent.browser.middleware import ImageTrimMiddleware
+from qa_agent.steer_middleware import SteerInjectionMiddleware
 from qa_agent.browser.session import BrowserSession
 from qa_agent.browser.tools import make_browser_tools
 from qa_agent.config import Settings
@@ -33,12 +34,15 @@ def build_agent(session: BrowserSession, settings: Settings):
     # Couple the tool's block-bypass to the gate from a single value: the tool only skips
     # its hard block when the approval gate is actually installed. They cannot desync.
     tools = make_browser_tools(session, settings, gate_risky_clicks=interrupt_on is not None)
+    middleware = [ImageTrimMiddleware(keep=2)]
+    if settings.enable_steering:
+        middleware.append(SteerInjectionMiddleware())
     return create_deep_agent(
         model=build_model(settings),
         tools=tools,
         system_prompt=QA_SYSTEM_PROMPT,
         response_format=QAReport,
-        middleware=[ImageTrimMiddleware(keep=2)],
+        middleware=middleware,
         checkpointer=InMemorySaver(),
         interrupt_on=interrupt_on,
     )
