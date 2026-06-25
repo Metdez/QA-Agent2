@@ -40,3 +40,21 @@ def test_context_file_env_override(monkeypatch):
     monkeypatch.setenv("QA_CONTEXT_FILE", "/tmp/custom_ctx.md")
     s = Settings()
     assert str(s.context_file) == "/tmp/custom_ctx.md"
+
+
+def test_steering_defaults(monkeypatch):
+    monkeypatch.setenv("OPENROUTER", "k")
+    from qa_agent.config import Settings
+    s = Settings()
+    assert s.enable_steering is True
+    assert s.steer_pause_ttl == 120.0
+
+
+def test_steering_env_override(monkeypatch):
+    monkeypatch.setenv("OPENROUTER", "k")
+    monkeypatch.setenv("QA_ENABLE_STEERING", "false")
+    monkeypatch.setenv("QA_STEER_PAUSE_TTL", "30")
+    from qa_agent.config import Settings
+    s = Settings()
+    assert s.enable_steering is False
+    assert s.steer_pause_ttl == 30.0

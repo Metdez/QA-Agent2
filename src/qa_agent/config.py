@@ -62,6 +62,11 @@ class Settings(BaseSettings):
     # Record the run (post-login) as an embedded webm in the report. Best-effort; off => no video.
     record_video: bool = Field(default=True, validation_alias="QA_RECORD_VIDEO")
 
+    # Human-in-the-loop steering: pause the run for human approval at risky actions.
+    enable_steering: bool = Field(default=True, validation_alias="QA_ENABLE_STEERING")
+    # Seconds to wait for a human decision before applying the fail-safe default (reject + continue).
+    steer_pause_ttl: float = Field(default=120.0, validation_alias="QA_STEER_PAUSE_TTL")
+
     @property
     def use_supabase(self) -> bool:
         return bool(self.supabase_url and self.supabase_service_role_key)
