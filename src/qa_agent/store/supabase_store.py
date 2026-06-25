@@ -24,9 +24,28 @@ from supabase import create_client  # noqa: E402 — top-level for monkeypatch
 
 from qa_agent.config import Settings
 from qa_agent.obs import get_logger
-from qa_agent.store.types import RunRecord
+from qa_agent.store.types import RunRecord, FeatureRecord, DomainSummary
 
 log = get_logger(__name__)
+
+_STATUS_MAP = {"Pass": "passing", "Fail": "failing", "Blocked": "blocked"}
+
+
+def _feature_row_to_record(d: dict) -> FeatureRecord:
+    def _ts(v: str | None) -> datetime | None:
+        return datetime.fromisoformat(v) if v else None
+
+    return FeatureRecord(
+        org_id=d["org_id"],
+        host=d["host"],
+        name=d["name"],
+        status=d["status"],
+        description=d.get("description"),
+        first_tested_at=_ts(d.get("first_tested_at")),
+        last_run_at=_ts(d.get("last_run_at")),
+        last_run_id=d.get("last_run_id"),
+        run_count=d.get("run_count", 0),
+    )
 
 
 def _row_to_record(d: dict) -> RunRecord:
@@ -187,11 +206,88 @@ class SupabaseRunStore:
             log.debug("artifact_bytes: could not download %s: %s", key, exc)
             return None
 
-    # ponytail: stubs — real impl in Task 3
+    # ponytail: read-modify-write upsert; concurrent same-feature runs can race run_count by ±1 — fine for a registry counter, RPC increment if it ever matters.
     async def upsert_features(self, org_id: str, host: str, run_id: str,
-                              test_cases: list[dict]) -> None: ...
-    async def list_domains(self, org_id: str) -> list: return []  # type: ignore[return-value]
-    async def list_features(self, org_id: str, host: str) -> list: return []  # type: ignore[return-value]
+                              test_cases: list[dict]) -> None:
+        if not host:
+            return
+        now = datetime.now(timezone.utc).isoformat()
+        for tc in test_cases or []:
+            status = _STATUS_MAP.get(tc.get("status"))
+            name = tc.get("flow")
+            if not status or not name:
+                continue
+            existing = await self._run(
+                lambda _o=org_id, _h=host, _n=name: self._c.table("features")
+                .select("id,run_count")
+                .eq("org_id", _o)
+                .eq("host", _h)
+                .eq("name", _n)
+                .limit(1)
+                .execute()
+            )
+            if existing.data:
+                row = existing.data[0]
+                new_count = (row.get("run_count") or 0) + 1
+                await self._run(
+                    lambda _id=row["id"], _s=status, _now=now, _rid=run_id, _nc=new_count: (
+                        self._c.table("features")
+                        .update({"status": _s, "last_run_at": _now, "last_run_id": _rid, "run_count": _nc})
+                        .eq("id", _id)
+                        .execute()
+                    )
+                )
+            else:
+                await self._run(
+                    lambda _o=org_id, _h=host, _n=name, _s=status, _now=now, _rid=run_id: (
+                        self._c.table("features")
+                        .insert({"org_id": _o, "host": _h, "name": _n, "status": _s,
+                                 "first_tested_at": _now, "last_run_at": _now,
+                                 "last_run_id": _rid, "run_count": 1})
+                        .execute()
+                    )
+                )
+
+    async def list_features(self, org_id: str, host: str) -> list[FeatureRecord]:
+        r = await self._run(
+            lambda: self._c.table("features")
+            .select("*")
+            .eq("org_id", org_id)
+            .eq("host", host)
+            .order("name")
+            .execute()
+        )
+        return [_feature_row_to_record(d) for d in (r.data or [])]
+
+    async def list_domains(self, org_id: str) -> list[DomainSummary]:
+        from qa_agent.urls import normalize_host  # ponytail: lazy to keep import graph clean
+        runs = await self._run(
+            lambda: self._c.table("runs").select("url,created_at").eq("org_id", org_id).execute()
+        )
+        feats = await self._run(
+            lambda: self._c.table("features").select("host").eq("org_id", org_id).execute()
+        )
+        by_host: dict[str, dict] = {}
+        for row in (runs.data or []):
+            h = normalize_host(row.get("url") or "")
+            if not h:
+                continue
+            ts = datetime.fromisoformat(row["created_at"]) if row.get("created_at") else None
+            e = by_host.setdefault(h, {"first": ts, "last": ts, "n": 0})
+            e["n"] += 1
+            if ts:
+                e["first"] = min(e["first"], ts) if e["first"] else ts
+                e["last"] = max(e["last"], ts) if e["last"] else ts
+        fc: dict[str, int] = {}
+        for row in (feats.data or []):
+            fc[row["host"]] = fc.get(row["host"], 0) + 1
+        out = [
+            DomainSummary(host=h, first_seen=e["first"], last_run=e["last"],
+                          run_count=e["n"], feature_count=fc.get(h, 0))
+            for h, e in by_host.items()
+        ]
+        out.sort(key=lambda d: d.last_run or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+        return out
 
 
 class SupabaseContextStore:
