@@ -73,7 +73,7 @@ PYTHONPATH=src ../.venv/bin/python -m uvicorn qa_agent.server.app:app --port 876
 
 **Deploy steps**: `supabase db push` (applies `supabase/migrations/`), create the private `qa-artifacts` bucket (MIME-restricted: png/json/html/text) in Studio, set the Railway env vars, then `railway up`. Healthcheck is `GET /health`.
 
-**No deploy gate (accepted risk)**: the public URL is currently **open** — no auth, by explicit decision. `POST /run` spends the OpenRouter key and (despite the SSRF host-block) is a known exposure. The auth *seam* exists (`org_id` everywhere, `current_org()` returns a fixed `DEFAULT_ORG_ID`); turning on a real gate later is a one-function change. See **Deferred work** at the bottom.
+**Auth is live (partial)**: Supabase Auth + user accounts are built. `current_org()` verifies a Supabase JWT (HS256 via PyJWT from `Authorization` header or `access_token` cookie) → returns the user's uid; no/invalid token falls back to `DEMO_ORG_ID`. Authed-only routes like `GET /runs` use `require_user()` to gate (401 to anonymous). The **demo lane remains open by design**: anonymous `POST /run` is allowed, rate-limited per client IP. See **Deferred work** below for what's still pending (per-user RLS).
 
 ## Tests
 
@@ -168,10 +168,9 @@ Every run/artifact carries an `org_id`; every read endpoint is org-scoped via `c
 
 ## Deferred work (named, not built)
 
-Intentionally out of scope for the initial deploy — all additive on the existing seams:
-- **Deploy gate** — the public URL is open by decision. Cheapest lock when wanted: a shared-secret bearer-token middleware on all routes (~15 lines, not login).
+Intentionally out of scope for now — all additive on the existing seams:
 - **Complete SSRF defense** — `net_guard` is best-effort and does **not** stop DNS-rebinding or HTTP-redirect-to-internal. The real fix is a network-layer egress firewall (block RFC1918/link-local) on Railway, or IP-pinning / per-navigation re-validation.
-- **Real auth** — Supabase Auth JWT verification in `current_org()` + per-tenant RLS policies (tables ship RLS-enabled-no-policy); then the org seam becomes multi-tenant.
+- **Per-tenant RLS policies** — Supabase Auth JWT verification landed in `current_org()`; per-user RLS policies remain (tables ship RLS-enabled-no-policy; backend enforces isolation in app for now). Real multi-tenant gate when RLS policies are written.
 - **Horizontal scale** — a Postgres `SKIP LOCKED` (or Redis) job queue behind the `RunDispatcher` interface, a separate worker process, and cross-replica live-event pub/sub (today a 2nd replica replays from the store but isn't live).
 - **Service-role isolation** — the app currently holds the Supabase service-role key (bypasses RLS); move it to an isolated worker / prefer anon-key+RLS on the request path; rotate.
 - **Storage retention** — no TTL on `qa-artifacts`; add a `pg_cron`/Edge-Function cleanup that deletes the `runs` row + its objects together.

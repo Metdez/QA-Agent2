@@ -3,14 +3,17 @@
 > Living project status. Update when the current focus or checklist moves.
 > Codebase map: [maps/qa-agent.md](maps/qa-agent.md) · Front door: [INDEX.md](INDEX.md).
 
-**Last updated:** 2026-06-24 · **Branch:** `feature/railway-supabase-deploy`
+**Last updated:** 2026-06-25 · **Branch:** `feature/user-accounts`
 
 ## Where we are
 
 Core agent is **built and tested** (snapshot→plan→act→verify loop, 11 browser tools,
 deterministic login + email-2FA, structured `QAReport`, FastAPI SSE live view).
-Current focus: **Railway + Supabase deploy** — persistence is wired and env-gated
-(records/artifacts survive via Supabase; FS store is the local/test fallback).
+Persistence is **live** (records/artifacts via Supabase; FS fallback for local/test).
+Current focus: **User accounts** — Supabase Auth + demo lane built on `feature/user-accounts`
+(code complete; live verification + dashboard/Railway env config pending). `current_org()`
+now verifies a Supabase JWT (header or cookie) or falls back to demo; `require_user()`
+gates authed routes; anonymous `POST /run` stays open, rate-limited per IP.
 
 ## Deploy state
 

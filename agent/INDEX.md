@@ -31,7 +31,8 @@
 | [auth-state-from-page-truth](knowledge/auth-state-from-page-truth.md) | gotcha | "authed?" comes from the live page, never the login routine's self-report string |
 | [steel-player-is-live-not-recording](knowledge/steel-player-is-live-not-recording.md) | gotcha | Steel `/player` is a live viewer (dead post-run); report records via screenshot-poll + bundled-ffmpeg webm |
 | [tools-survive-closed-page](knowledge/tools-survive-closed-page.md) | gotcha | page-touching tools return "session ended" on a closed page, never raise — else the run aborts with an empty report |
-| [public-url-open](knowledge/public-url-open.md) | decision | public URL has no auth gate by explicit decision; seam exists |
+| [public-url-open](knowledge/public-url-open.md) | decision | public URL demo lane open by design; real auth in current_org; authed routes gated by require_user |
+| [auth-tenant-model](knowledge/auth-tenant-model.md) | decision | one user = one tenant; current_org verifies Supabase JWT (header/cookie) or demo fallback; require_user gates /runs |
 | [finally-publish-order](knowledge/finally-publish-order.md) | lesson | runner persists in `finally`; emits `run_finished` before events.jsonl |
 | [dispatch-handoff](knowledge/dispatch-handoff.md) | convention | hand a dispatched subagent the master-space paths it needs — it starts blank |
 | [hitl-steering](knowledge/hitl-steering.md) | decision | HITL steering — Phase 1: approval gates (interrupt_on); Phase 2: always-available free-form steering (SteerInjectionMiddleware) |

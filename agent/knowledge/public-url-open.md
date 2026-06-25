@@ -1,15 +1,19 @@
 ---
 name: public-url-open
-description: The public URL has no auth gate by explicit decision; the auth seam exists
+description: Public URL demo lane open by design; real auth in current_org; authed routes gated by require_user
 type: decision
-updated: 2026-06-24
+updated: 2026-06-25
 ---
 
-Accepted risk: the deployed public URL is **open** — no auth — by explicit decision.
-`POST /run` spends the OpenRouter key and (despite the best-effort SSRF host-block in
-`net_guard`) is a known exposure. The auth **seam** is wired: `org_id` flows everywhere
-and `auth.current_org()` returns a fixed `DEFAULT_ORG_ID`. Turning on a real gate later
-is a one-function change (cheapest: a shared-secret bearer-token middleware, ~15 lines —
-not full login). Tables ship RLS-enabled-no-policy for the eventual multi-tenant move.
+The **demo lane** is intentionally open by design: anonymous users can `POST /run` and watch
+the run via the returned id. This is rate-limited per client IP (soft budget throttle).
 
-Related: [[login-deterministic]]
+Real auth **is now live** ([[auth-tenant-model]]): `current_org()` verifies a Supabase JWT
+(HS256 via PyJWT, from `Authorization` header or `access_token` cookie) → returns the
+user's uid; no/invalid token falls back to `DEMO_ORG_ID`. Authed-only routes like `GET /runs`
+are gated with `require_user()` and return 401 to anonymous callers.
+
+RLS on tables remains v1-incomplete: tables ship RLS-enabled-no-policy; backend enforces
+isolation in app via `current_org()`. Per-user RLS policies remain deferred.
+
+Related: [[login-deterministic]], [[auth-tenant-model]]
