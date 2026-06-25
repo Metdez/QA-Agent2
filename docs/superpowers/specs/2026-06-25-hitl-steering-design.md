@@ -1,8 +1,21 @@
 # Human-in-the-Loop Steering for live QA runs — design
 
 **Date:** 2026-06-25
-**Status:** Proposed (brainstorm complete; awaiting spec review → writing-plans)
+**Status:** Implemented on `feat/hitl-steering` (final review: ready-to-merge)
 **Author:** Zack + Claude, with consults from `ai-engineer` and `architect-reviewer` subagents
+
+> **As-built deltas (do not treat the draft below as literal):**
+> - The inbound transport is a `steering.STEER_CHANNELS: dict[str, SteerChannel]`
+>   registry (a small class with `org`/`queue`/`awaiting`), not the draft's
+>   `_INBOX` tuple-dict in `app.py`. Cleaner, and avoids a `runner → app` import.
+> - The fail-closed click gate is wired via `make_browser_tools(..., gate_risky_clicks=)`
+>   (default `False`); `build_agent` sets it from the same value that installs
+>   `interrupt_on`, so the block-bypass can't be on without the gate (hardens the
+>   original §2 reconciliation against a future desync).
+> - `POST /steer` consumes the `awaiting` flag on accept (restores on bad input) to
+>   prevent two-humans double-delivery.
+> - The `edit` decision is **API-only in phase 1** — fully wired in `/steer` +
+>   `build_decision` and tested, but the UI exposes only Approve / Reject / Respond.
 
 ## Goal
 
