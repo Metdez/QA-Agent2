@@ -1,28 +1,87 @@
 import asyncio
 import json
+import logging
+import mimetypes
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import (
+    FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
-from qa_agent.config import Settings
+from qa_agent.auth import current_org
+from qa_agent.config import Settings, get_settings
+from qa_agent.dispatcher import LocalDispatcher
 from qa_agent.inbox import EmailAccount
+from qa_agent.live import LIVE_SESSIONS, mjpeg_chunk
 from qa_agent.runner import run_qa  # patched in tests
 from qa_agent.report.html import render_html
 from qa_agent.report.schema import QAReport
 from qa_agent.secrets import Credentials
+from qa_agent.context_store import MAX_CONTEXT_BYTES
+from qa_agent.store.factory import build_stores
 
-app = FastAPI(title="QA Tester Agent")
+_log = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()
+    run_store, ctx_store = build_stores(settings)
+    app.state.run_store = run_store
+    app.state.context_store = ctx_store
+    app.state.dispatcher = LocalDispatcher(max_concurrent=settings.max_concurrent_runs)
+    app.state.store_kind = "supabase" if settings.use_supabase else "local"
+    n = await run_store.sweep_orphans(steel_api_key=settings.steel_api_key, steel_api_base=settings.steel_api_base)
+    if n:
+        _log.info("swept %d orphaned runs", n)
+    yield
+
+
+app = FastAPI(title="QA Tester Agent", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    resp = await call_next(request)
+    resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    return resp
+
+
+@app.exception_handler(Exception)
+async def unhandled(request: Request, exc: Exception) -> JSONResponse:
+    _log.exception("unhandled error")
+    return JSONResponse(status_code=500, content={"detail": "internal error"})
+
+
+def get_run_store(request: Request):
+    return request.app.state.run_store
+
+
+def get_context_store(request: Request):
+    return request.app.state.context_store
+
+
+@app.get("/health")
+def health(request: Request) -> dict:
+    return {"status": "ok", "store": request.app.state.store_kind}
 
 _STATIC = Path(__file__).resolve().parent / "static"
 app.mount("/static", StaticFiles(directory=str(_STATIC)), name="static")
 
-# run_id -> asyncio.Queue of event dicts
-_QUEUES: dict[str, asyncio.Queue] = {}
+# run_id -> (owning_org, asyncio.Queue) — org stored so /events can reject foreign callers
+_QUEUES: dict[str, tuple[str, asyncio.Queue]] = {}
+
+_LIVE_FPS = 4         # MJPEG frame rate for the live browser view
+_LIVE_WAIT_S = 20.0   # seconds to wait for a dispatched run's browser to register before giving up
+
+class ContextBody(BaseModel):
+    context: str
 
 
 class RunRequest(BaseModel):
@@ -39,12 +98,36 @@ def index() -> FileResponse:
     return FileResponse(str(_STATIC / "index.html"))
 
 
+@app.get("/context")
+async def get_context(org: str = Depends(current_org), cs=Depends(get_context_store)) -> dict:
+    """Return the org's persisted master context. Empty state is {"context": ""}, never a 404."""
+    return {"context": await cs.load_context(org)}
+
+
+@app.put("/context")
+async def put_context(
+    body: ContextBody, org: str = Depends(current_org), cs=Depends(get_context_store)
+) -> dict:
+    """Persist master context for the org. Rejects oversized bodies so it can't bloat every run."""
+    if len(body.context.encode("utf-8")) > MAX_CONTEXT_BYTES:
+        raise HTTPException(status_code=413, detail=f"context exceeds {MAX_CONTEXT_BYTES} bytes")
+    await cs.save_context(org, body.context)
+    return {"ok": True}
+
+
 @app.post("/run")
-async def start_run(req: RunRequest) -> dict:
+async def start_run(
+    req: RunRequest,
+    request: Request,
+    org: str = Depends(current_org),
+    run_store=Depends(get_run_store),
+    context_store=Depends(get_context_store),
+) -> dict:
     settings = Settings()
+    # One id to rule them all: queue key == store key == artifact dir == the returned run_id.
     run_id = uuid.uuid4().hex
     queue: asyncio.Queue = asyncio.Queue()
-    _QUEUES[run_id] = queue
+    _QUEUES[run_id] = (org, queue)
     creds = Credentials(req.username, req.password) if req.username and req.password else None
     email_account = (
         EmailAccount(req.email_address, req.email_password, settings.imap_host, settings.imap_port)
@@ -55,7 +138,8 @@ async def start_run(req: RunRequest) -> dict:
     async def _drive() -> None:
         try:
             async for ev in run_qa(
-                req.url, req.brief, creds, settings, email_account=email_account
+                req.url, req.brief, creds, settings, email_account=email_account,
+                run_store=run_store, context_store=context_store, org_id=org, run_id=run_id,
             ):
                 await queue.put(ev)
         except Exception as exc:  # surface failures to the live view
@@ -63,67 +147,152 @@ async def start_run(req: RunRequest) -> dict:
         finally:
             await queue.put({"type": "__done__"})
 
-    asyncio.create_task(_drive())
+    # Fire-and-forget via the dispatcher (honours the concurrency cap); /run still returns
+    # the run_id immediately even if the run is queued behind the cap.
+    await request.app.state.dispatcher.enqueue(_drive())
     return {"run_id": run_id}
 
 
+@app.get("/runs")
+async def list_runs(org: str = Depends(current_org), store=Depends(get_run_store)) -> dict:
+    runs = await store.list_runs(org)
+    return {"runs": [
+        {"id": r.id, "url": r.url, "status": r.status, "summary": r.summary,
+         "passed": r.passed, "total": r.total, "defect_count": r.defect_count,
+         "created_at": r.created_at.isoformat() if r.created_at else None}
+        for r in runs]}
+
+
 @app.get("/events/{run_id}")
-async def events(run_id: str) -> EventSourceResponse:
-    queue = _QUEUES.get(run_id)
+async def events(
+    run_id: str, org: str = Depends(current_org), store=Depends(get_run_store)
+) -> EventSourceResponse:
+    # Read-through, OR not AND: the live queue AND events.jsonl both hold every event, so
+    # never replay-then-tail (that double-delivers). Active run -> tail the queue; otherwise
+    # replay the persisted events for a finished run / reconnect.
+    entry = _QUEUES.get(run_id)
 
     async def _gen():
-        if queue is None:
+        if entry is not None:
+            q_org, queue = entry
+            # IDOR guard: an active run belonging to another org is indistinguishable from
+            # "unknown" to the caller. (No-op today with a single default org; correct when
+            # JWT auth lands and orgs are distinct.)
+            if q_org != org:
+                yield {"data": json.dumps({"type": "error", "message": "unknown run"})}
+                return
+            # Active run: the queue already buffers all undelivered events for a fresh
+            # connection. Pop it in finally so an early client disconnect can't leak the
+            # queue and orphan the producer.
+            try:
+                while True:
+                    ev = await queue.get()
+                    if ev.get("type") == "__done__":
+                        break
+                    yield {"data": json.dumps(ev)}
+            finally:
+                _QUEUES.pop(run_id, None)
+            return
+        # Finished run or reconnect-after-done: replay persisted events from the store.
+        rec = await store.get_run(org, run_id)
+        if rec is None:
             yield {"data": json.dumps({"type": "error", "message": "unknown run"})}
             return
-        while True:
-            ev = await queue.get()
-            if ev.get("type") == "__done__":
-                break
+        for ev in await store.get_events(org, run_id):
             yield {"data": json.dumps(ev)}
-        _QUEUES.pop(run_id, None)
 
     return EventSourceResponse(_gen())
 
 
+@app.get("/live/{run_id}")
+async def live(run_id: str, org: str = Depends(current_org)) -> StreamingResponse:
+    """Live MJPEG view of a run's browser. Frames are read straight off the live Playwright page
+    and streamed as multipart/x-mixed-replace — rendered by a plain <img src>. Watch-only, and
+    never persisted (unlike events.jsonl). 404 only on a foreign run; otherwise the stream waits
+    briefly for the browser to boot, then ends when the run tears down."""
+    reg = LIVE_SESSIONS.get(run_id)
+    if reg is not None and reg[0] != org:  # IDOR: only the owning org may watch
+        raise HTTPException(status_code=404)
+
+    async def _frames():
+        # A run is dispatched async, so its session may not be registered yet (queued behind the
+        # concurrency cap, or still booting). Wait for it, then stream until it is torn down.
+        # ponytail: bounded busy-wait, fine for an internal single-worker tool.
+        waited = 0.0
+        while (reg := LIVE_SESSIONS.get(run_id)) is None:
+            if waited >= _LIVE_WAIT_S:
+                return
+            await asyncio.sleep(0.5)
+            waited += 0.5
+        owner, session = reg
+        if owner != org:  # registered to another org — never yield a frame (fail-closed)
+            return
+        period = 1.0 / _LIVE_FPS
+        # Re-check ownership against the SAME registry the frames come from, every iteration: end
+        # the stream if the entry vanishes (run done) or is replaced by a different org/session.
+        while (reg := LIVE_SESSIONS.get(run_id)) is not None and reg[0] == org and reg[1] is session:
+            try:
+                jpeg = await session.page.screenshot(type="jpeg", quality=60)
+            except Exception:  # mid-navigation or page closing — skip this frame
+                await asyncio.sleep(period)
+                continue
+            yield mjpeg_chunk(jpeg)
+            await asyncio.sleep(period)
+
+    return StreamingResponse(
+        _frames(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+
 @app.get("/artifact")
-def artifact(path: str = Query(...)) -> FileResponse:
-    settings = Settings()
-    p = Path(path).resolve()
-    # only serve files under the artifacts dir (is_relative_to avoids the sibling-prefix
-    # bypass that a plain str.startswith check allows, e.g. '.runs' vs '.runs-evil')
-    if not p.is_relative_to(settings.artifacts_dir.resolve()) or not p.exists():
+async def artifact(
+    run_id: str, name: str, request: Request, org: str = Depends(current_org)
+) -> Response:
+    """Serve a named artifact for a run, org-scoped. Rejects path traversal (ValueError → 404)."""
+    try:
+        data = await request.app.state.run_store.artifact_bytes(org, run_id, name)
+    except ValueError:
         raise HTTPException(status_code=404)
-    return FileResponse(str(p))
-
-
-def _safe_run_dir(run_id: str) -> Path:
-    """Resolve a run dir under the artifacts dir; 404 on traversal or if it doesn't exist."""
-    settings = Settings()
-    base = settings.artifacts_dir.resolve()
-    run_dir = (base / run_id).resolve()
-    # is_relative_to (not str.startswith) so a sibling dir like '.runs-evil' can't pass
-    if not run_dir.is_relative_to(base) or not run_dir.is_dir():
+    if data is None:
         raise HTTPException(status_code=404)
-    return run_dir
+    ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    return Response(content=data, media_type=ctype)
 
 
 @app.get("/report/{run_id}")
-def report(run_id: str) -> HTMLResponse:
-    run_dir = _safe_run_dir(run_id)
-    rj = run_dir / "report.json"
-    if not rj.exists():
+async def report(run_id: str, request: Request, org: str = Depends(current_org)) -> HTMLResponse:
+    """Serve the self-contained HTML report for a run, org-scoped."""
+    store = request.app.state.run_store
+    rec = await store.get_run(org, run_id)
+    if rec is None:
         raise HTTPException(status_code=404)
-    try:
-        qa_report = QAReport.model_validate_json(rj.read_text(encoding="utf-8"))
-    except Exception as exc:  # malformed or pre-schema report.json -> clean error, not a 500 stack
-        raise HTTPException(status_code=500, detail=f"report.json could not be parsed: {exc}")
-    return HTMLResponse(render_html(qa_report, run_dir=run_dir, embed=False))
+    html_bytes = await store.artifact_bytes(org, run_id, "report.html")
+    if html_bytes is not None:
+        return HTMLResponse(html_bytes.decode("utf-8"))
+    # Fallback: run finished without an html artifact but we have the structured report.
+    if rec.report:
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            return HTMLResponse(
+                render_html(QAReport.model_validate(rec.report),
+                            run_dir=Path(td), embed=True)
+            )
+    raise HTTPException(status_code=404)
 
 
 @app.get("/report/{run_id}/download")
-def report_download(run_id: str) -> FileResponse:
-    run_dir = _safe_run_dir(run_id)
-    f = run_dir / "report.html"
-    if not f.exists():
+async def report_download(
+    run_id: str, request: Request, org: str = Depends(current_org)
+) -> Response:
+    """Download the self-contained HTML report as an attachment, org-scoped."""
+    store = request.app.state.run_store
+    rec = await store.get_run(org, run_id)
+    if rec is None:
         raise HTTPException(status_code=404)
-    return FileResponse(str(f), media_type="text/html", filename=f"qa-report-{run_id[:8]}.html")
+    html_bytes = await store.artifact_bytes(org, run_id, "report.html")
+    if html_bytes is None:
+        raise HTTPException(status_code=404)
+    return Response(
+        content=html_bytes,
+        media_type="text/html",
+        headers={"Content-Disposition": f'attachment; filename="qa-report-{run_id[:8]}.html"'},
+    )

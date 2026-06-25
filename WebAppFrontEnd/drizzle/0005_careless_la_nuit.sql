@@ -1,2 +1,0 @@
-ALTER TABLE "project" ADD COLUMN "project_index_enabled" boolean DEFAULT false NOT NULL;--> statement-breakpoint
-ALTER TABLE "project_chat_message" ADD COLUMN "used_project_index" boolean DEFAULT false NOT NULL;

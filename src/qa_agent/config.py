@@ -1,3 +1,4 @@
+from functools import lru_cache
 from pathlib import Path
 
 from pydantic import Field
@@ -39,5 +40,31 @@ class Settings(BaseSettings):
 
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     artifacts_dir: Path = _PROJECT / ".runs"
+    # Persistent operator-authored product knowledge, injected into every run's first message.
+    context_file: Path = Field(
+        default=_PROJECT / "data" / "master_context.md",
+        validation_alias="QA_CONTEXT_FILE",
+    )
     allow_destructive: bool = False
     allow_outbound: bool = False
+
+    supabase_url: str = Field(default="", validation_alias="SUPABASE_URL")
+    supabase_service_role_key: str = Field(default="", validation_alias="SUPABASE_SERVICE_ROLE_KEY")
+    supabase_anon_key: str = Field(default="", validation_alias="SUPABASE_ANON_KEY")
+    supabase_bucket: str = Field(default="qa-artifacts", validation_alias="QA_SUPABASE_BUCKET")
+    max_concurrent_runs: int = Field(default=2, validation_alias="QA_MAX_CONCURRENT_RUNS")
+
+    use_steel: bool = Field(default=False, validation_alias="QA_USE_STEEL")
+    steel_api_key: str = Field(default="", validation_alias="STEEL_API")
+    steel_api_base: str = Field(default="", validation_alias="STEEL_API_BASE")
+    steel_connect_timeout_s: float = Field(default=10.0, validation_alias="STEEL_CONNECT_TIMEOUT_S")
+
+    @property
+    def use_supabase(self) -> bool:
+        return bool(self.supabase_url and self.supabase_service_role_key)
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Process-lifetime singleton; avoids re-reading .env on every request."""
+    return Settings()

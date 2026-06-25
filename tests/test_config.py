@@ -23,3 +23,20 @@ def test_overrides(monkeypatch):
     s = Settings()
     assert s.model == "anthropic/claude-sonnet-4.6"
     assert s.headless is True
+
+
+def test_context_file_default_anchored_to_project(monkeypatch):
+    monkeypatch.setenv("OPENROUTER", "k")
+    monkeypatch.delenv("QA_CONTEXT_FILE", raising=False)
+    s = Settings()
+    # Anchored to the project root (qa-agent/data/...), never a bare CWD-relative path.
+    assert s.context_file.is_absolute()
+    assert s.context_file.parent.name == "data"
+    assert s.context_file.name == "master_context.md"
+
+
+def test_context_file_env_override(monkeypatch):
+    monkeypatch.setenv("OPENROUTER", "k")
+    monkeypatch.setenv("QA_CONTEXT_FILE", "/tmp/custom_ctx.md")
+    s = Settings()
+    assert str(s.context_file) == "/tmp/custom_ctx.md"

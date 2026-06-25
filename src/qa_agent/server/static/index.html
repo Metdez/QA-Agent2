@@ -50,6 +50,19 @@
 
   <div class="form-grid">
     <div class="full">
+      <label>Master context
+        <span class="hint">(about the product — saved once, reused on every run)</span>
+      </label>
+      <textarea id="master_context" rows="4" placeholder="e.g. Enlaye is a construction-document risk platform. Users are project controllers. 'Risk register' = the table at /risks. Known quirk: the first page load after login is slow."></textarea>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:.15rem">
+        <button id="save-context" type="button"
+          style="padding:.35rem .9rem;background:#374151;color:#fff;border:none;border-radius:5px;font:600 .8rem system-ui;cursor:pointer">Save context</button>
+        <span id="context-status" style="font-size:.75rem;color:#6b7280"></span>
+      </div>
+      <hr class="section-divider" />
+    </div>
+
+    <div class="full">
       <label>Feature URL <span class="hint">(required)</span></label>
       <input id="url" placeholder="https://app.example.com/dashboard/automations" />
     </div>
@@ -95,12 +108,82 @@
   <div id="status-bar"></div>
   <div id="report-links" style="margin-top:.75rem"></div>
 
+  <img id="live" alt="live browser view"
+       style="display:none;width:100%;margin-top:.9rem;border:1px solid #e5e7eb;border-radius:8px" />
+  <!-- Steel runs stream a smooth 25fps WebRTC viewer here (replaces the MJPEG img above). -->
+  <iframe id="steelview" title="live browser view" sandbox="allow-scripts allow-same-origin"
+          style="display:none;width:100%;height:600px;margin-top:.9rem;border:1px solid #e5e7eb;border-radius:8px"></iframe>
+
   <div id="log"></div>
 
   <script>
     const logEl = document.getElementById('log');
     const statusBar = document.getElementById('status-bar');
     const goBtn = document.getElementById('go');
+    const liveEl = document.getElementById('live');
+    const steelEl = document.getElementById('steelview');
+
+    // Start/stop the live MJPEG browser view. Clearing src closes the streaming connection.
+    function startLive(id) { liveEl.src = '/live/' + id; liveEl.style.display = 'block'; }
+    function stopLive() { liveEl.src = ''; liveEl.style.display = 'none'; }
+    // Steel runs: swap the MJPEG img for Steel's smooth WebRTC viewer iframe.
+    function showSteel(url) { stopLive(); steelEl.src = url; steelEl.style.display = 'block'; }
+    function hideSteel() { steelEl.src = ''; steelEl.style.display = 'none'; }
+
+    const ctxEl = document.getElementById('master_context');
+    const ctxStatus = document.getElementById('context-status');
+    const saveCtxBtn = document.getElementById('save-context');
+    const CTX_MAX = 16 * 1024;            // must match app.py MAX_CONTEXT_BYTES
+    let savedContext = '';                // baseline for unsaved-change detection
+
+    const ctxBytes = () => new Blob([ctxEl.value]).size;
+    const ctxDirty = () => ctxEl.value !== savedContext;
+
+    function renderCtxStatus() {
+      const bytes = ctxBytes();
+      const over = bytes > CTX_MAX;
+      let msg = bytes + ' / ' + CTX_MAX + ' bytes';
+      if (over) msg += ' — too long, trim before saving';
+      else if (ctxDirty()) msg += ' — unsaved changes';
+      else msg += ' — saved ✓';
+      ctxStatus.textContent = msg;
+      ctxStatus.style.color = over ? '#dc2626' : (ctxDirty() ? '#b45309' : '#16a34a');
+    }
+
+    async function loadContext() {
+      try {
+        const r = await fetch('/context');
+        const { context } = await r.json();
+        ctxEl.value = context || '';
+        savedContext = ctxEl.value;
+      } catch (e) { /* leave empty; user can still type */ }
+      renderCtxStatus();
+    }
+
+    ctxEl.addEventListener('input', renderCtxStatus);
+
+    saveCtxBtn.onclick = async () => {
+      if (ctxBytes() > CTX_MAX) { renderCtxStatus(); return; }
+      saveCtxBtn.disabled = true;
+      try {
+        const r = await fetch('/context', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ context: ctxEl.value }),
+        });
+        if (!r.ok) throw new Error('save failed (' + r.status + ')');
+        savedContext = ctxEl.value;
+      } catch (e) {
+        ctxStatus.textContent = 'Save failed: ' + e.message;
+        ctxStatus.style.color = '#dc2626';
+        saveCtxBtn.disabled = false;
+        return;
+      }
+      saveCtxBtn.disabled = false;
+      renderCtxStatus();
+    };
+
+    loadContext();
 
     function add(ev) {
       const div = document.createElement('div');
@@ -111,9 +194,13 @@
       // truncate very long tool outputs in the UI (full text is in events.jsonl)
       html += body.length > 600 ? body.slice(0, 600) + '…' : body;
       div.innerHTML = html;
-      if (ev.screenshot) {
+      if (ev.screenshot && run_id) {
         const img = document.createElement('img');
-        img.src = '/artifact?path=' + encodeURIComponent(ev.screenshot);
+        // ev.screenshot is the bare filename (e.g. "step-001.png"); run_id scopes it to this org.
+        // Note: for Supabase store, screenshots are uploaded at run finish so live thumbnails
+        // may 404 until the run completes; local store serves them live.
+        const name = ev.screenshot.split('/').pop();
+        img.src = '/artifact?run_id=' + encodeURIComponent(run_id) + '&name=' + encodeURIComponent(name);
         div.appendChild(img);
       }
       logEl.appendChild(div);
@@ -121,6 +208,12 @@
     }
 
     goBtn.onclick = async () => {
+      // The run reads master context from disk — block running with unsaved edits so the run
+      // can't silently use a stale value the operator thinks they changed.
+      if (ctxDirty()) {
+        statusBar.textContent = 'You have unsaved master-context changes — Save (or reload) before running.';
+        return;
+      }
       logEl.innerHTML = '';
       document.getElementById('report-links').innerHTML = '';
       statusBar.textContent = 'Starting run…';
@@ -172,18 +265,24 @@
       }
 
       statusBar.textContent = 'Run ' + run_id.slice(0, 8) + ' in progress…';
+      startLive(run_id);
 
       const es = new EventSource('/events/' + run_id);
       es.onmessage = (e) => {
         const ev = JSON.parse(e.data);
         add(ev);
+        if (ev.type === 'live_view' && ev.url) {
+          showSteel(ev.url);  // Steel run: switch to the smooth WebRTC viewer
+        }
         if (ev.type === 'run_finished') {
           es.close();
+          stopLive();
+          hideSteel();
           goBtn.disabled = false;
           statusBar.textContent = 'Run ' + run_id.slice(0, 8) + ' finished.';
-          // Report routes are keyed by the run-DIR name, which the runner emits as thread_id
-          // (NOT the SSE run_id from /run — they are different uuids).
-          const tid = ev.thread_id;
+          // Report routes are keyed by the run id. The runner now reuses the /run run_id as its
+          // thread_id, so ev.thread_id === run_id; prefer run_id and fall back to thread_id.
+          const tid = run_id || ev.thread_id;
           if (tid) {
             document.getElementById('report-links').innerHTML =
               '<a href="/report/' + tid + '" target="_blank" ' +
@@ -199,6 +298,8 @@
       };
       es.onerror = () => {
         es.close();
+        stopLive();
+        hideSteel();
         goBtn.disabled = false;
         statusBar.textContent = 'Connection lost.';
       };

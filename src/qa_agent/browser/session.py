@@ -1,7 +1,10 @@
+import asyncio
 import base64
 from pathlib import Path
 
 from playwright.async_api import async_playwright
+
+from qa_agent.browser import steel
 
 _INTERACTIVE_ROLES = (
     "button", "link", "textbox", "checkbox", "radio",
@@ -9,6 +12,15 @@ _INTERACTIVE_ROLES = (
 )
 _MAX_ELEMENTS = 80
 _NAME_MAXLEN = 80
+# An open modal/dropdown/menu sets aria-hidden (or inert) on the rest of the page, so
+# get_by_role drops the masked elements from the snapshot — they stay visible on screen
+# but vanish from the ref list. We detect that an overlay is open (best-effort) so the
+# snapshot tool can warn the agent, rather than letting it read the masked page as broken.
+_OVERLAY_SELECTOR = (
+    '[role="dialog"], [role="alertdialog"], [aria-modal="true"], '
+    '[data-radix-popper-content-wrapper], [role="menu"][data-state="open"], '
+    '[role="listbox"]'
+)
 # Approximate accessible-name algorithm (no clean Locator API exists — see spec risk #1).
 _ACCNAME_JS = """el => {
   const lb = el.getAttribute('aria-labelledby');
@@ -22,7 +34,7 @@ _ACCNAME_JS = """el => {
 class BrowserSession:
     """Owns the Playwright lifecycle and captures console errors + failed requests."""
 
-    def __init__(self, headless: bool, artifacts_dir: Path):
+    def __init__(self, headless: bool, artifacts_dir: Path, settings=None):
         self.headless = headless
         self.artifacts_dir = Path(artifacts_dir)
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
@@ -37,12 +49,26 @@ class BrowserSession:
         self._shot_count = 0
         self.element_refs: dict = {}   # ref -> Playwright Locator, valid for one snapshot generation
         self._snapshot_gen = 0
+        self.overlay_open = False   # set by build_snapshot: an open modal/overlay is masking the page
+        self.settings = settings
+        self._steel = None
+        self.steel_debug_url = None
 
     async def start(self) -> None:
         self._pw = await async_playwright().start()
-        self.browser = await self._pw.chromium.launch(headless=self.headless)
-        self.context = await self.browser.new_context()
-        self.page = await self.context.new_page()
+        if self.settings is not None and self.settings.use_steel:
+            self._steel = await steel.create_session(
+                api_key=self.settings.steel_api_key, base=self.settings.steel_api_base)
+            self.steel_debug_url = self._steel.debug_url
+            self.browser = await asyncio.wait_for(
+                self._pw.chromium.connect_over_cdp(self._steel.connect_url),
+                timeout=self.settings.steel_connect_timeout_s)
+            self.context = self.browser.contexts[0] if self.browser.contexts else await self.browser.new_context()
+            self.page = self.context.pages[0] if self.context.pages else await self.context.new_page()
+        else:
+            self.browser = await self._pw.chromium.launch(headless=self.headless)
+            self.context = await self.browser.new_context()
+            self.page = await self.context.new_page()
         self.page.on("console", self._on_console)
         self.page.on("response", self._on_response)
 
@@ -69,6 +95,18 @@ class BrowserSession:
         self.element_refs = {}
         rows: list[dict] = []
         idx = 0
+        # Best-effort: is a modal/overlay open and masking the page? Detection only — we do
+        # NOT scope enumeration to it, because the a11y tree already excludes the masked
+        # (aria-hidden) siblings. Scoping would wrongly hide the page for a NON-modal menu.
+        self.overlay_open = False
+        try:
+            overlays = self.page.locator(_OVERLAY_SELECTOR)
+            for i in range(await overlays.count()):
+                if await overlays.nth(i).is_visible():
+                    self.overlay_open = True
+                    break
+        except Exception:
+            pass
         for role in _INTERACTIVE_ROLES:
             loc = self.page.get_by_role(role)
             try:
@@ -89,6 +127,32 @@ class BrowserSession:
                 idx += 1
                 if idx >= _MAX_ELEMENTS:
                     return rows
+        # Second pass: contenteditable composers (e.g. chat inputs) — Playwright's role
+        # engine does not surface a bare contenteditable as a textbox, so the role loop
+        # above misses them. Skip any that already carry an explicit interactive role
+        # (already captured above). Reported as "textbox" so the agent treats them as typeable.
+        ce = self.page.locator("[contenteditable]:not([contenteditable='false'])")
+        try:
+            count = await ce.count()
+        except Exception:
+            count = 0
+        for i in range(count):
+            el = ce.nth(i)
+            try:
+                if not await el.is_visible():
+                    continue
+                explicit_role = (await el.get_attribute("role") or "").strip().lower()
+                if explicit_role in _INTERACTIVE_ROLES:
+                    continue
+                name = await el.evaluate(_ACCNAME_JS)
+            except Exception:
+                continue
+            ref = f"s{gen}-e{idx}"
+            self.element_refs[ref] = el
+            rows.append({"ref": ref, "role": "textbox", "name": (name or "")[:_NAME_MAXLEN]})
+            idx += 1
+            if idx >= _MAX_ELEMENTS:
+                return rows
         return rows
 
     def resolve_ref(self, ref: str):
@@ -101,9 +165,12 @@ class BrowserSession:
         return base64.b64encode(raw).decode("ascii")
 
     async def stop(self) -> None:
-        if self.context:
+        if self._steel is not None and self.settings is not None:
+            await steel.release_session(
+                self._steel.id, api_key=self.settings.steel_api_key, base=self.settings.steel_api_base)
+        elif self.context:
             await self.context.close()
-        if self.browser:
-            await self.browser.close()
+            if self.browser:
+                await self.browser.close()
         if self._pw:
             await self._pw.stop()

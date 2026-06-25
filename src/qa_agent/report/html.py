@@ -335,15 +335,21 @@ _JS = """
 """
 
 
-def render_html(report: QAReport, *, run_dir: Path, embed: bool) -> str:
+def render_html(report: QAReport, *, run_dir: Path, embed: bool, steel_session_id: str | None = None) -> str:
     overall = _overall_status(report)
     defects = "".join(_defect_html(d, run_dir, embed) for d in sorted(report.defects, key=lambda d: SEVERITY_ORDER[d.severity]))
     cases = "".join(_test_case_html(tc, run_dir, embed) for tc in report.test_cases)
     gaps = "".join(f"<li>{_esc(g)}</li>" for g in report.coverage_gaps)
+    recording = (
+        f'<iframe class="recording" src="https://api.steel.dev/v1/sessions/{_esc(steel_session_id)}/player?interactive=false"'
+        ' style="width:100%;height:480px;border:none" title="session replay"></iframe>'
+        if embed and steel_session_id else ""
+    )
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>QA Report — {_esc(report.url)}</title>
 <style>{_CSS}</style></head>
 <body>
+{recording}
 <header class="verdict st-{overall.lower()}">
   <span class="pill st-{overall.lower()}">{overall}</span>
   <span class="score">{report.passed}/{report.total} flows passed</span>
@@ -351,7 +357,6 @@ def render_html(report: QAReport, *, run_dir: Path, embed: bool) -> str:
   <div class="env">{_esc(report.environment)}</div>
   <p class="summary">{_esc(report.summary)}</p>
 </header>
-<section><h2>Defects</h2>{defects or '<p class="empty">No defects found.</p>'}</section>
 <section><h2>Test cases</h2>
   <div class="filters">
     <button data-filter="all" aria-pressed="true">All</button>
@@ -363,6 +368,7 @@ def render_html(report: QAReport, *, run_dir: Path, embed: bool) -> str:
   {cases or '<p class="empty">No test cases.</p>'}
 </section>
 <section><h2>Coverage gaps</h2><ul>{gaps or '<li class="empty">None.</li>'}</ul></section>
+<section><h2>Defects</h2>{defects or '<p class="empty">No defects found.</p>'}</section>
 <div id="lightbox"><img alt="screenshot enlarged"></div>
 <script>{_JS}</script>
 </body></html>"""

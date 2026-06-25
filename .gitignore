@@ -1,4 +1,5 @@
 .runs/
+data/
 __pycache__/
 *.pyc
 
@@ -6,3 +7,6 @@ __pycache__/
 logins.md
 .env
 *.local
+
+# Stray upstream Playwright clone — not part of this project
+playwright/

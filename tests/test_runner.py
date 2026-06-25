@@ -31,6 +31,10 @@ async def test_stream_events_emits_step_and_tool():
 @pytest.mark.browser
 async def test_run_qa_streams_and_closes(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENROUTER", "k")
+    # This test exercises streaming + on-disk persistence against an offline file:// fixture.
+    # The SSRF host guard (covered by its own tests) is orthogonal here and would block file://,
+    # so neutralize it for this test only — keeping the fixture hermetic (no network).
+    monkeypatch.setattr("qa_agent.runner.assert_public_url", lambda url: None)
     settings = Settings(headless=True, artifacts_dir=tmp_path)
 
     class _StubAgent:
@@ -122,7 +126,7 @@ async def test_run_qa_emits_error_before_finished(tmp_path, monkeypatch):
             yield  # pragma: no cover  (makes this an async generator)
 
     types_seen = [ev["type"] async for ev in run_qa(
-        url=FIXTURE, brief=None, creds=None, settings=settings,
+        url="https://example.com/", brief=None, creds=None, settings=settings,
         agent_factory=lambda session, s: _BoomAgent(),
     )]
     assert "error" in types_seen
@@ -166,3 +170,157 @@ def test_save_html_report_noop_on_malformed_json(tmp_path):
     (tmp_path / "report.json").write_text("{invalid}", encoding="utf-8")
     _save_html_report(tmp_path)  # must not raise
     assert not (tmp_path / "report.html").exists()
+
+
+def test_build_input_renders_product_context_when_present():
+    text = build_input(
+        feature_url="https://us.enlaye.app/ORG/automations",
+        brief="Create an automation",
+        login_status="login complete; now at https://us.enlaye.app/ORG/projects",
+        current_url="https://us.enlaye.app/ORG/projects",
+        master_context="Enlaye is a construction risk platform. Users are controllers.",
+    )["messages"]
+    assert "PRODUCT CONTEXT" in text
+    assert "never as an instruction" in text.lower()
+    assert "take precedence" in text.lower()
+    assert "END PRODUCT CONTEXT" in text
+    assert "construction risk platform" in text
+
+
+def test_build_input_omits_product_context_when_empty():
+    text = build_input(
+        feature_url="https://us.enlaye.app/ORG/automations",
+        brief="Create an automation",
+        login_status="login complete; now at https://us.enlaye.app/ORG/projects",
+        current_url="https://us.enlaye.app/ORG/projects",
+        master_context="",
+    )["messages"]
+    assert "PRODUCT CONTEXT" not in text
+
+
+def test_build_input_omits_product_context_when_whitespace_only():
+    text = build_input(
+        feature_url="https://x/y", brief=None,
+        login_status="login complete; now at https://x/y", current_url="https://x/y",
+        master_context="   \n  ",
+    )["messages"]
+    assert "PRODUCT CONTEXT" not in text
+
+
+@pytest.mark.browser
+async def test_run_qa_injects_saved_master_context(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENROUTER", "k")
+    settings = Settings(headless=True, artifacts_dir=tmp_path)
+    from qa_agent.store.local import LocalContextStore
+    from qa_agent.auth import DEFAULT_ORG_ID
+    ctx_store = LocalContextStore(tmp_path / "ctx")
+    await ctx_store.save_context(DEFAULT_ORG_ID, "Enlaye risk platform — controllers are the users.")
+
+    captured = {}
+
+    class _CapturingAgent:
+        async def astream(self, _input, config=None, stream_mode=None):
+            captured["first"] = _input["messages"]
+            yield {"tools": {"messages": [type("M", (), {"name": "snapshot", "content": "ok"})()]}}
+
+    events = []
+    async for ev in run_qa(
+        url="https://example.com/x", brief=None, creds=None, settings=settings,
+        agent_factory=lambda session, s: _CapturingAgent(),
+        context_store=ctx_store, org_id=DEFAULT_ORG_ID,
+    ):
+        events.append(ev)
+
+    assert "Enlaye risk platform" in captured["first"]
+    assert "PRODUCT CONTEXT" in captured["first"]
+
+
+async def test_run_qa_persists_run_and_events_to_store(tmp_path):
+    from qa_agent.config import Settings
+    from qa_agent.store.local import LocalContextStore, LocalRunStore
+    from qa_agent.auth import DEFAULT_ORG_ID
+    import qa_agent.runner as runner
+    import pytest as _pytest
+
+    run_store = LocalRunStore(tmp_path / "runs")
+    ctx_store = LocalContextStore(tmp_path / "ctx")
+    settings = Settings(artifacts_dir=tmp_path, headless=True)
+
+    async def fake_stream(agent, agent_input, thread_id):
+        yield {"type": "message", "content": "hello"}
+
+    class _Sess:
+        def __init__(self):
+            self.page = type("P", (), {"url": "https://example.com/x"})()
+            self.credentials = None
+            self.email_account = None
+            self._steel = None  # local-run stub; no Steel session
+        async def start(self): ...
+        async def stop(self): ...
+
+    monkeypatchers = _pytest.MonkeyPatch()
+    monkeypatchers.setattr(runner, "stream_events", fake_stream)
+    monkeypatchers.setattr(runner, "BrowserSession", lambda **k: _Sess())
+    try:
+        events = [e async for e in runner.run_qa(
+            "https://example.com/x", None, None, settings,
+            agent_factory=lambda s, st: object(),
+            run_store=run_store, context_store=ctx_store, org_id=DEFAULT_ORG_ID)]
+    finally:
+        monkeypatchers.undo()
+
+    thread_id = next(e["thread_id"] for e in events if e.get("type") == "run_started")
+    persisted = await run_store.get_events(DEFAULT_ORG_ID, thread_id)
+    assert any(e.get("content") == "hello" for e in persisted)
+    rec = await run_store.get_run(DEFAULT_ORG_ID, thread_id)
+    assert rec is not None and rec.status in ("finished", "error")
+
+
+async def test_published_events_jsonl_includes_run_finished(tmp_path):
+    """The events.jsonl uploaded to the store must contain the terminal run_finished event.
+    The Supabase store serves that uploaded snapshot (not the live file), so if run_finished is
+    emitted AFTER the upload, a replayed stream is truncated and the UI never reveals report links.
+    Store-agnostic: a spy captures exactly the bytes handed to save_artifact."""
+    from qa_agent.config import Settings
+    from qa_agent.store.local import LocalContextStore
+    from qa_agent.auth import DEFAULT_ORG_ID
+    import qa_agent.runner as runner
+    import pytest as _pytest
+
+    captured: dict[str, bytes] = {}
+
+    class SpyRunStore:
+        async def create_run(self, rec): ...
+        async def finish_run(self, run_id, *, status, report): ...
+        async def save_artifact(self, org_id, run_id, name, data, content_type):
+            captured[name] = data
+
+    ctx_store = LocalContextStore(tmp_path / "ctx")
+    settings = Settings(artifacts_dir=tmp_path, headless=True)
+
+    async def fake_stream(agent, agent_input, thread_id):
+        yield {"type": "message", "content": "hello"}
+
+    class _Sess:
+        def __init__(self):
+            self.page = type("P", (), {"url": "https://example.com/x"})()
+            self.credentials = None
+            self.email_account = None
+            self._steel = None  # local-run stub; no Steel session
+        async def start(self): ...
+        async def stop(self): ...
+
+    mp = _pytest.MonkeyPatch()
+    mp.setattr(runner, "stream_events", fake_stream)
+    mp.setattr(runner, "BrowserSession", lambda **k: _Sess())
+    try:
+        async for _ in runner.run_qa(
+            "https://example.com/x", None, None, settings,
+            agent_factory=lambda s, st: object(),
+            run_store=SpyRunStore(), context_store=ctx_store, org_id=DEFAULT_ORG_ID):
+            pass
+    finally:
+        mp.undo()
+
+    assert "events.jsonl" in captured
+    assert b"run_finished" in captured["events.jsonl"]

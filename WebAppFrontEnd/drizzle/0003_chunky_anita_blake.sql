@@ -1,1 +1,0 @@
-ALTER TABLE "organization" ADD COLUMN "max_projects" integer;

@@ -119,6 +119,44 @@ async def test_type_text_targets_named_field_not_first(tmp_path, fixture_base_ur
 
 
 @pytest.mark.browser
+async def test_type_text_fills_contenteditable_composer(tmp_path, fixture_base_url, monkeypatch):
+    """type_text must work on a contenteditable composer surfaced by the snapshot."""
+    monkeypatch.setenv("OPENROUTER", "k")
+    settings = Settings(headless=True, artifacts_dir=tmp_path)
+    session = BrowserSession(headless=True, artifacts_dir=tmp_path)
+    await session.start()
+    try:
+        tools = {t.name: t for t in make_browser_tools(session, settings)}
+        await tools["navigate"].ainvoke({"url": f"{fixture_base_url}/composer.html"})
+        rows = await session.build_snapshot()
+        composer_ref = next(r["ref"] for r in rows if r["name"] == "Message Enlaye")
+        result = await tools["type_text"].ainvoke({"ref": composer_ref, "text": "summarize the risks"})
+        assert "typed into" in result
+        assert await session.page.inner_text("#composer") == "summarize the risks"
+    finally:
+        await session.stop()
+
+
+@pytest.mark.browser
+async def test_type_text_on_non_fillable_is_recoverable_not_fatal(tmp_path, fixture_base_url, monkeypatch):
+    """Typing into a non-input element (a button) must return a recoverable string, not raise —
+    the original crash was an unguarded fill() on a checkbox aborting the whole run."""
+    monkeypatch.setenv("OPENROUTER", "k")
+    settings = Settings(headless=True, artifacts_dir=tmp_path)
+    session = BrowserSession(headless=True, artifacts_dir=tmp_path)
+    await session.start()
+    try:
+        tools = {t.name: t for t in make_browser_tools(session, settings)}
+        await tools["navigate"].ainvoke({"url": f"{fixture_base_url}/sample_app.html"})
+        rows = await session.build_snapshot()
+        button_ref = next(r["ref"] for r in rows if r["role"] == "button")
+        result = await tools["type_text"].ainvoke({"ref": button_ref, "text": "demo"})
+        assert "could not type" in result.lower()
+    finally:
+        await session.stop()
+
+
+@pytest.mark.browser
 async def test_action_on_stale_ref_returns_reobserve_error(tmp_path, fixture_base_url, monkeypatch):
     monkeypatch.setenv("OPENROUTER", "k")
     settings = Settings(headless=True, artifacts_dir=tmp_path)

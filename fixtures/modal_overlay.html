@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Project Chat</title></head>
+<body>
+  <!-- Reproduces the Enlaye false-positive: opening the file picker sets aria-hidden on the
+       main content, so get_by_role drops the composer from the snapshot even though it is still
+       visible on screen. Escape (or click-outside) closes the picker and restores the page. -->
+  <main id="page">
+    <h1>Project Chat</h1>
+    <button id="select-files" onclick="openPicker()">Select Files</button>
+    <input id="composer" type="text" aria-label="Ask the Project for risk analysis" placeholder="Ask the Project...">
+    <button id="send">Send</button>
+  </main>
+
+  <div id="picker" role="dialog" aria-modal="true" aria-label="Select source files" hidden>
+    <button aria-label="Expand folder">Contract Term Conditions</button>
+    <input type="checkbox" aria-label="Select Contract Term Conditions">
+    <button aria-label="Expand folder">Technical Proposal</button>
+    <input type="checkbox" aria-label="Select Technical Proposal">
+  </div>
+
+  <script>
+    const page = document.getElementById('page');
+    const picker = document.getElementById('picker');
+    function openPicker() {
+      picker.hidden = false;
+      page.setAttribute('aria-hidden', 'true');  // masks the composer from the a11y tree
+    }
+    function closePicker() {
+      picker.hidden = true;
+      page.removeAttribute('aria-hidden');
+    }
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePicker(); });
+    // click-outside: clicking the bare body (not the picker) closes it
+    document.addEventListener('click', (e) => {
+      if (!picker.hidden && !picker.contains(e.target) && e.target.id !== 'select-files') closePicker();
+    });
+  </script>
+</body>
+</html>
