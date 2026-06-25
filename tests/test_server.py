@@ -132,3 +132,41 @@ def test_steer_400_on_unknown_decision(client):
         assert ch.awaiting is True  # restored on bad input -> run stays paused for a retry
     finally:
         STEER_CHANNELS.pop("r-bad", None)
+
+
+def test_steer_message_404_for_unknown_run(client):
+    r = client.post("/steer/nope/message", json={"text": "hi"})
+    assert r.status_code == 404
+
+
+def test_steer_message_appends_and_echoes(client):
+    from qa_agent.auth import DEFAULT_ORG_ID
+    from qa_agent.steering import SteerChannel, STEER_CHANNELS
+    import qa_agent.server.app as app_module
+    import asyncio as _asyncio
+    ch = SteerChannel(DEFAULT_ORG_ID)
+    STEER_CHANNELS["r-msg"] = ch
+    q = _asyncio.Queue()
+    app_module._QUEUES["r-msg"] = (DEFAULT_ORG_ID, q)
+    try:
+        r = client.post("/steer/r-msg/message", json={"text": "go to checkout"})
+        assert r.status_code == 200
+        assert ch.messages == ["go to checkout"]          # queued for injection
+        echoed = q.get_nowait()
+        assert echoed == {"type": "steer_message", "text": "go to checkout"}
+    finally:
+        STEER_CHANNELS.pop("r-msg", None)
+        app_module._QUEUES.pop("r-msg", None)
+
+
+def test_steer_message_rejects_empty(client):
+    from qa_agent.auth import DEFAULT_ORG_ID
+    from qa_agent.steering import SteerChannel, STEER_CHANNELS
+    ch = SteerChannel(DEFAULT_ORG_ID)
+    STEER_CHANNELS["r-empty"] = ch
+    try:
+        r = client.post("/steer/r-empty/message", json={"text": "   "})
+        assert r.status_code == 400
+        assert ch.messages == []
+    finally:
+        STEER_CHANNELS.pop("r-empty", None)

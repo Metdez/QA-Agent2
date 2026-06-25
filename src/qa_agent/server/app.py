@@ -91,6 +91,10 @@ class SteerBody(BaseModel):
     edited_args: dict | None = None
 
 
+class SteerMessageBody(BaseModel):
+    text: str
+
+
 class RunRequest(BaseModel):
     url: str
     brief: str | None = None
@@ -231,6 +235,26 @@ async def steer(run_id: str, body: SteerBody, org: str = Depends(current_org)) -
         ch.awaiting = True
         raise HTTPException(status_code=400, detail=str(exc))
     ch.queue.put_nowait(decision)
+    return {"ok": True}
+
+
+@app.post("/steer/{run_id}/message")
+async def steer_message(run_id: str, body: SteerMessageBody, org: str = Depends(current_org)) -> dict:
+    """Inject a free-form steering message into a running agent (no gate needed; allowed any
+    time the run is live). 404 unknown/foreign run (IDOR), 400 on empty text. The message is
+    queued for injection at the agent's next model turn and echoed to the live event stream."""
+    ch = STEER_CHANNELS.get(run_id)
+    if ch is None or ch.org != org:
+        raise HTTPException(status_code=404)
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="empty steering message")
+    ch.messages.append(text)
+    # Echo to the live stream so connected viewers see the operator's message immediately.
+    # Live-only (not persisted to events.jsonl); the agent's reaction is persisted normally.
+    entry = _QUEUES.get(run_id)
+    if entry is not None:
+        entry[1].put_nowait({"type": "steer_message", "text": text})
     return {"ok": True}
 
 
