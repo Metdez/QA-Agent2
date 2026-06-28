@@ -5,7 +5,21 @@
       "Bash(claude --version)",
       "Read(//Applications/Google Chrome.app/**)",
       "Bash(claude mcp *)",
-      "mcp__chrome-devtools__*"
-    ]
+      "mcp__chrome-devtools__*",
+      "Bash(curl -s -m 5 -o /dev/null -w \"HTTP %{http_code}, %{size_download} bytes\\\\n\" http://127.0.0.1:8765/)",
+      "Bash(nohup env PYTHONPATH=src ../.venv/bin/python -m uvicorn qa_agent.server.app:app --port 8765)",
+      "Bash(disown)",
+      "Bash(ps -p 51088 -o pid=,command=)",
+      "Bash(kill 51088)",
+      "Bash(xargs kill)",
+      "Bash(python3 -c \"import json; print\\('project defaultMode =', json.load\\(open\\('/Users/zackhanna/Desktop/qa-agent/.claude/settings.json'\\)\\)['permissions']['defaultMode']\\)\")",
+      "Bash(curl -s -m 5 -i http://127.0.0.1:8765/runs)",
+      "Bash(PYTHONPATH=src ../.venv/bin/python -)",
+      "Bash(curl -s -m 5 -o /dev/null -w \"with Bearer token -> HTTP %{http_code}\\\\n\" -H \"Authorization: Bearer faketoken123\" http://127.0.0.1:8765/runs)",
+      "Bash(curl -s -m 5 -o /dev/null -w \"HTTP %{http_code}\\\\n\" http://127.0.0.1:8765/health)",
+      "Bash(echo \"port 8765: $\\(lsof -ti:8765 || echo free\\)\")",
+      "Bash(curl -s -m 5 -o /dev/null -w \"/ -> HTTP %{http_code}\\\\n\" http://127.0.0.1:8765/)"
+    ],
+    "defaultMode": "bypassPermissions"
   }
 }
